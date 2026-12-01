@@ -1,10 +1,8 @@
 <script lang="ts">
   import { type Atlas, loadAtlas } from "#lib/atlas.ts";
   import type { StoredAnswer } from "#lib/backend.ts";
-  import { BASE_PATH } from "#lib/base.ts";
   import ResultsView from "#lib/components/results-view.svelte";
-  import { backend, session, stageHome } from "#lib/session.svelte.ts";
-  import { goto } from "$app/navigation";
+  import { backend } from "#lib/session.svelte.ts";
 
   let atlas = $state.raw<Atlas | null>(null);
   let answers = $state.raw<StoredAnswer[] | null>(null);
@@ -19,30 +17,17 @@
         console.warn("atlas", error);
         failure = "The map couldn't load. Reload to try again.";
       });
-  });
-
-  // Results are for people who have voted.
-  $effect(() => {
-    if (!session.ready) return;
-    if (stageHome() !== "/results/") {
-      goto(`${BASE_PATH}${stageHome()}`, { replaceState: true });
-    } else if (answers === null) {
-      backend
-        .answers()
-        .then((loaded) => {
-          answers = loaded;
-        })
-        .catch((error) => {
-          console.warn("answers", error);
-          failure = "The answers couldn't load. Reload to try again.";
-        });
-    }
+    backend
+      .answers()
+      .then((loaded) => {
+        answers = loaded;
+      })
+      .catch((error) => {
+        console.warn("answers", error);
+        failure = "The answers couldn't load. Reload to try again.";
+      });
   });
 </script>
-
-<svelte:head>
-  <title>Results | Regionally</title>
-</svelte:head>
 
 <section class="flex flex-col gap-1">
   <h1 class="text-xl font-extrabold tracking-tight sm:text-2xl">

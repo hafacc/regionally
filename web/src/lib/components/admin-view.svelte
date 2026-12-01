@@ -1,14 +1,12 @@
 <script lang="ts">
   import { type Atlas, loadAtlas } from "#lib/atlas.ts";
   import type { StoredAnswer } from "#lib/backend.ts";
-  import { BASE_PATH } from "#lib/base.ts";
   import Button from "#lib/components/button.svelte";
   import GroupMap from "#lib/components/group-map.svelte";
   import ResultsView from "#lib/components/results-view.svelte";
   import Segmented from "#lib/components/segmented.svelte";
   import { decodeAssignment, STATES_MAP } from "#lib/maps.ts";
-  import { backend, session, stageHome } from "#lib/session.svelte.ts";
-  import { goto } from "$app/navigation";
+  import { backend } from "#lib/session.svelte.ts";
 
   /** Submissions shown at first, and added by each "Show more". */
   const PAGE_SIZE = 48;
@@ -31,24 +29,19 @@
   });
 
   $effect(() => {
-    if (!session.ready) return;
-    if (!session.admin) {
-      goto(`${BASE_PATH}${stageHome()}`, { replaceState: true });
-    } else if (answers === null) {
-      backend
-        .answers()
-        .then((loaded) => {
-          // Newest first.
-          answers = [...loaded].sort(
-            (left, right) =>
-              right.day - left.day || Number(right.id) - Number(left.id),
-          );
-        })
-        .catch((error) => {
-          console.warn("answers", error);
-          failure = "The answers couldn't load. Reload to try again.";
-        });
-    }
+    backend
+      .answers()
+      .then((loaded) => {
+        // Newest first.
+        answers = [...loaded].sort(
+          (left, right) =>
+            right.day - left.day || Number(right.id) - Number(left.id),
+        );
+      })
+      .catch((error) => {
+        console.warn("answers", error);
+        failure = "The answers couldn't load. Reload to try again.";
+      });
   });
 
   const dayFormat = new Intl.DateTimeFormat(undefined, {
@@ -56,10 +49,6 @@
     timeZone: "UTC",
   });
 </script>
-
-<svelte:head>
-  <title>Admin | Regionally</title>
-</svelte:head>
 
 <section class="flex flex-wrap items-center justify-between gap-3">
   <h1 class="text-xl font-extrabold tracking-tight sm:text-2xl">

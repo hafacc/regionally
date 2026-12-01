@@ -1,6 +1,5 @@
 <script lang="ts">
   import { type Atlas, loadAtlas } from "#lib/atlas.ts";
-  import { BASE_PATH } from "#lib/base.ts";
   import Button from "#lib/components/button.svelte";
   import Painter from "#lib/components/painter.svelte";
   import {
@@ -12,13 +11,7 @@
   import { submitErrorMessage } from "#lib/firestore-backend.ts";
   import { encodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { UNPAINTED } from "#lib/palette.ts";
-  import {
-    backend,
-    refreshStatus,
-    session,
-    stageHome,
-  } from "#lib/session.svelte.ts";
-  import { goto } from "$app/navigation";
+  import { backend, refreshStatus, session } from "#lib/session.svelte.ts";
 
   const map = STATES_MAP;
 
@@ -45,12 +38,8 @@
       });
   });
 
-  // Only signed-in people who haven't voted paint.
   $effect(() => {
-    if (!session.ready) return;
-    if (stageHome() !== "/paint/") {
-      goto(`${BASE_PATH}${stageHome()}`, { replaceState: true });
-    } else if (session.account && loadingFor !== session.account.uid) {
+    if (session.account && loadingFor !== session.account.uid) {
       const { uid, googleId } = session.account;
       loadingFor = uid;
       dealtColors(googleId).then((dealt) => {
@@ -95,9 +84,8 @@
     try {
       await backend.submit(account, colorCount, encodeAssignment(colors));
       deleteDraft(account.uid, map);
-      session.voted = true;
       confirming = false;
-      await goto(`${BASE_PATH}/results/`);
+      session.voted = true;
     } catch (error) {
       console.warn("submit", error);
       confirming = false;
@@ -110,10 +98,6 @@
     }
   }
 </script>
-
-<svelte:head>
-  <title>Paint the states | Regionally</title>
-</svelte:head>
 
 {#if !atlas || loadedFor === null}
   <p class="text-muted">Loading the map…</p>

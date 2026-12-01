@@ -14,7 +14,6 @@ async function signIn(page: Page, colors = 4): Promise<void> {
     [GOOGLE_ID_KEY, googleIdDealt(colors)],
   );
   await page.getByRole("button", { name: "Sign in with Google" }).click();
-  await expect(page).toHaveURL(/\/paint\/$/);
   await expect(page.locator("svg[role=application]")).toBeVisible();
 }
 
@@ -255,7 +254,6 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
   await page.getByRole("button", { name: "Submit" }).tap();
   await dialog.getByRole("button", { name: "Submit for good" }).tap();
 
-  await expect(page).toHaveURL(/\/results\/$/);
   await expect(page.getByTestId("answer-count")).toHaveText("From 13 answers");
   await expect(
     page.getByTestId("ways").getByRole("button").first(),

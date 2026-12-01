@@ -107,7 +107,6 @@ test("sign in, paint, submit once, see results, then admin", async ({
     [seeded, GOOGLE_ID_KEY, googleIdDealt(3)],
   );
   await signIn.click();
-  await expect(page).toHaveURL(/\/paint\/$/);
 
   // Painting: the dealt colors, and no way to pick another number.
   await expect(
@@ -166,12 +165,15 @@ test("sign in, paint, submit once, see results, then admin", async ({
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Keep painting" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page).toHaveURL(/\/paint\/$/);
+  await expect(page.getByRole("button", { name: "Submit" })).toBeVisible();
   await page.getByRole("button", { name: "Submit" }).click();
   await dialog.getByRole("button", { name: "Submit for good" }).click();
 
-  // Results: the exact method only, with a choice of how many groups.
-  await expect(page).toHaveURL(/\/results\/$/);
+  // Results, on the same page: the exact method only, with a choice of how
+  // many groups.
+  await expect(
+    page.getByRole("heading", { name: "The consensus regions" }),
+  ).toBeVisible();
   await expect(page.getByTestId("answer-count")).toHaveText("From 31 answers");
   await expect(
     page.getByRole("heading", { name: "Best split into 4 regions" }),
@@ -216,20 +218,19 @@ test("sign in, paint, submit once, see results, then admin", async ({
   expect(stored.last.id).toBe("31");
   expect(stored.draft).toBeNull();
 
-  // Later visits go straight to the results, and admin is closed to them.
-  for (const path of ["/", "/paint/", "/admin/"]) {
-    await page.goto(path);
-    await expect(page).toHaveURL(/\/results\/$/);
-  }
-  await expect(page.getByRole("link", { name: "Admin" })).toHaveCount(0);
+  // Later visits go straight to the results, with no way to admin.
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "The consensus regions" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Admin" })).toHaveCount(0);
 
   // An admin gets the admin view: every answer, and the extra controls.
   await page.evaluate((uid) => {
     localStorage.setItem("regionally:local:admins", JSON.stringify([uid]));
   }, LOCAL_UID);
   await page.reload();
-  await page.getByRole("link", { name: "Admin" }).click();
-  await expect(page).toHaveURL(/\/admin\/$/);
+  await page.getByRole("button", { name: "Admin" }).click();
   await expect(page.getByTestId("submission-count")).toHaveText("31 answers");
   await page.getByRole("button", { name: "Fast" }).click();
   await page.getByRole("button", { name: "Population" }).click();
@@ -242,10 +243,13 @@ test("sign in, paint, submit once, see results, then admin", async ({
   await expect(submissions).toHaveCount(31);
   await expect(submissions.first()).toContainText("3 colors");
   await page.screenshot({ path: `${SCREENSHOTS}/admin-desktop.png` });
+  await page.getByRole("button", { name: "Close admin" }).click();
+  await expect(
+    page.getByRole("heading", { name: "The consensus regions" }),
+  ).toBeVisible();
 
   // Signing out goes back to the start.
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(/\/$/);
   await expect(
     page.getByRole("button", { name: "Sign in with Google" }),
   ).toBeVisible();

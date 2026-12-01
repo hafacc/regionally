@@ -32,6 +32,8 @@ class Session {
   voted = $state(false);
   /** Whether the account is an admin. */
   admin = $state(false);
+  /** Whether an admin has the admin view open in place of their own. */
+  adminOpen = $state(false);
   /** Why the status couldn't be read, if it couldn't. */
   failure = $state("");
 }
@@ -76,13 +78,4 @@ export function startSession(): void {
       if (session.account?.uid === account?.uid) session.ready = true;
     });
   });
-}
-
-/** Where the session belongs: sign-in, painting, or results. */
-export function stageHome(): "/" | "/paint/" | "/results/" {
-  if (!session.account) {
-    return "/";
-  } else {
-    return session.voted ? "/results/" : "/paint/";
-  }
 }
