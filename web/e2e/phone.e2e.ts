@@ -1,17 +1,17 @@
 import { expect, type Page, test } from "@playwright/test";
+import { GOOGLE_ID_KEY, googleIdDealt } from "./accounts.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
 
-/** The local backend's one account's keys, as `local-backend.ts`. */
-const DEAL_KEY = "regionally:deal:local-user:states";
+/** The local backend's one account's draft, as `drafts.ts` keys it. */
 const DRAFT_KEY = "regionally:draft:local-user:states";
 
 /** Sign in with the local backend's pretend Google, dealt `colors` colors. */
 async function signIn(page: Page, colors = 4): Promise<void> {
   await page.goto("/");
   await page.evaluate(
-    ([dealKey, count]) => localStorage.setItem(dealKey, count),
-    [DEAL_KEY, String(colors)],
+    ([idKey, googleId]) => localStorage.setItem(idKey, googleId),
+    [GOOGLE_ID_KEY, googleIdDealt(colors)],
   );
   await page.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page).toHaveURL(/\/paint\/$/);
@@ -264,14 +264,16 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
   await page.screenshot({ path: `${SCREENSHOTS}/results-phone.png` });
 });
 
-test("a draft from when 8 colors were offered is dropped", async ({ page }) => {
+test("a draft using more colors than were dealt is dropped", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.evaluate(
-    ([dealKey, draftKey]) => {
-      localStorage.setItem(dealKey, "8");
-      localStorage.setItem(draftKey, "7".repeat(50));
+    ([idKey, googleId, draftKey]) => {
+      localStorage.setItem(idKey, googleId);
+      localStorage.setItem(draftKey, "6".repeat(50));
     },
-    [DEAL_KEY, DRAFT_KEY],
+    [GOOGLE_ID_KEY, googleIdDealt(2), DRAFT_KEY],
   );
   await page.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page.getByTestId("painted")).toHaveText(
@@ -281,6 +283,5 @@ test("a draft from when 8 colors were offered is dropped", async ({ page }) => {
     .getByRole("toolbar", { name: "Colors" })
     .getByRole("button")
     .count();
-  expect(colors).toBeGreaterThanOrEqual(2);
-  expect(colors).toBeLessThanOrEqual(7);
+  expect(colors).toBe(2);
 });

@@ -17,10 +17,28 @@ service cloud.firestore {
       return /databases/$(database)/documents/meta/$(id);
     }
 
-    // The signed-in account's key in `meta/voted`: SHA-256 of its uid and a
-    // fixed suffix, as `voterKey` in `web/src/lib/backend.ts` computes it.
+    // The signed-in account's key in `meta/voted`: SHA-256 of its Google id
+    // and a fixed suffix, as `voterKey` in `web/src/lib/backend.ts` computes
+    // it. The Google id, not the uid, so deleting the Firebase account and
+    // signing in again doesn't give a second vote.
     function myKey() {
-      return hashing.sha256(request.auth.uid + ':regionally-voter').toHexString();
+      let googleId = request.auth.token.firebase.identities['google.com'][0];
+      return hashing.sha256(googleId + ':regionally-voter').toHexString();
+    }
+
+    // The number of colors the caller was dealt, as `colorCountFor` in
+    // `web/src/lib/backend.ts` works it out: the first four hex digits of
+    // SHA-256 of their Google id and a fixed suffix, modulo 6, plus 2.
+    function hexDigit(digit) {
+      return {'0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7,
+        '8': 8, '9': 9, 'A': 10, 'B': 11, 'C': 12, 'D': 13, 'E': 14, 'F': 15}[digit];
+    }
+    function dealtColors() {
+      let googleId = request.auth.token.firebase.identities['google.com'][0];
+      let hex = hashing.sha256(googleId + ':regionally-colors').toHexString();
+      let value = hexDigit(hex[0:1]) * 4096 + hexDigit(hex[1:2]) * 256
+        + hexDigit(hex[2:3]) * 16 + hexDigit(hex[3:4]);
+      return 2 + value % 6;
     }
 
     // The voter keys, the answer count and the answer records, before and
@@ -69,13 +87,13 @@ service cloud.firestore {
 
     // One answer record, as `encodeRecord` in `web/src/lib/backend.ts`
     // writes it: `n:N:assignment:YYYYMMDD`, the answer's number, its number
-    // of colors, one color digit per state (each below N) and its day.
-    // Nothing about who gave it.
+    // of colors (the caller's dealt number), one color digit per state (each
+    // below N) and its day. Nothing about who gave it.
     function validRecord(record, n) {
       let parts = record.split(':');
       return parts.size() == 4
         && parts[0] == string(n)
-        && parts[1].matches('[2-7]')
+        && parts[1] == string(dealtColors())
         && parts[2].matches('[0-' + string(int(parts[1]) - 1) + ']{50}')
         && validDay(parts[3]);
     }

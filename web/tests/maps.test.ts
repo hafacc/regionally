@@ -4,7 +4,7 @@ import type { Topology } from "topojson-specification";
 import atlas from "us-atlas/counties-albers-10m.json";
 import statesAtlas from "us-atlas/states-albers-10m.json";
 import { buildAtlas, shapesFor } from "../src/lib/atlas";
-import { decodeRecord, encodeRecord } from "../src/lib/backend";
+import { colorCountFor, decodeRecord, encodeRecord } from "../src/lib/backend";
 import {
   ALL_COUNTY_IDS,
   decodeAssignment,
@@ -13,7 +13,6 @@ import {
   MAX_COLORS,
   MIN_COLORS,
   pieceWeights,
-  randomColorCount,
   STATE_IDS,
   STATES_MAP,
 } from "../src/lib/maps";
@@ -81,9 +80,14 @@ describe("maps", () => {
     expect(delaware).toBe(counties[0] + counties[1] + counties[2]);
   });
 
-  it("deals 2 to 7 colors", () => {
+  it("deals 2 to 7 colors, the same each time for a Google id", async () => {
     const seen = new Set<number>();
-    for (let draw = 0; draw < 400; draw++) seen.add(randomColorCount());
+    for (let index = 0; index < 400; index++) {
+      const googleId = `person${index}`;
+      const dealt = await colorCountFor(googleId);
+      expect(await colorCountFor(googleId)).toBe(dealt);
+      seen.add(dealt);
+    }
     expect([...seen].sort()).toEqual(
       Array.from(
         { length: MAX_COLORS - MIN_COLORS + 1 },

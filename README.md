@@ -2,10 +2,11 @@
 
 Paint the 50 states into regions the way you see them, and see where people agree.
 
-Sign in with Google and you're dealt a random number of colors, 2 to 7. Paint every state and submit, once: each
-Google account gets one answer, and it's final. Then you see the results, and every later visit goes straight to
-them: for each number of groups, the ways to divide the states that sit closest to all the answers, best first. Pick
-one to see it on the big map. Results are only shown to people who have answered, so they can't sway an answer.
+Sign in with Google and you're dealt a number of colors, 2 to 7, fixed by your Google account so it can't be dealt
+again. Paint every state and submit, once: each Google account gets one answer, and it's final. Then you see the
+results, and every later visit goes straight to them: for each number of groups, the ways to divide the states that
+sit closest to all the answers, best first. Pick one to see it on the big map. Results are only shown to people who
+have answered, so they can't sway an answer.
 
 Admins also see every answer (as a small map with its number of colors and day) and can switch the results to the
 fast method and weight groups by land area or population.
@@ -88,8 +89,9 @@ An answer holds only its number of colors, its painting and its UTC day: no uid,
   colors, one digit per state in sorted-FIPS order, its day), in the order they came in. One document, so showing the
   results costs one read, whatever the number of answers. Readable by people who have answered, and by admins.
 - `meta/count`: `{ count }`, the number of answers, readable when signed in, so a vote can number its answer.
-- `meta/voted`: `{ voters }`, a map whose keys are SHA-256 of each voter's uid plus a fixed suffix. No client may read
-  it, admins included; only the rules do.
+- `meta/voted`: `{ voters }`, a map whose keys are SHA-256 of each voter's Google account id plus a fixed suffix, so
+  deleting the Firebase account and signing in again doesn't give a second vote. No client may read it, admins
+  included; only the rules do.
 
 Voting is one transaction that appends the answer's record to `meta/answers` (with `arrayUnion`, so the client never
 needs to read the answers to add one), raises `count` from n−1 to n and adds the caller's key. The rules accept each
@@ -109,12 +111,13 @@ What this doesn't hide:
   keys were added. With the answers' order that could pair keys with answers.
 - **Watching live.** Someone who can read the answers (a voter or an admin) while votes come in sees each new answer
   arrive; the owner, watching `meta/voted` too, can pair each new key with each new answer.
-- **Recomputing keys.** The suffix is in the public client, so anyone with a list of uids (the project owner, from the
-  Auth console) can tell which accounts voted, though not what they answered.
+- **Recomputing keys.** The suffix is in the public client, so anyone with a list of Google account ids (the project
+  owner, from Auth) can tell which accounts voted, though not what they answered.
 - **Firestore's own metadata.** Each document's update time is exact, and the project owner can line up
   `meta/answers`' update history with Auth's last-sign-in times in the console or logs.
-- **Colors dealt.** The number of colors is dealt in the browser, so someone determined can choose their own; the
-  rules only check it's 2 to 7.
+- **Colors dealt.** The number of colors comes from a hash of the account's Google account id and a fixed suffix,
+  which the rules check. Anyone with a list of Google account ids (the project owner, from Auth) can work out each
+  account's number of colors, which narrows its answer down to the ones with that number.
 - **Size.** Each of `meta/answers` and `meta/voted` is one document, capped at 1 MiB by Firestore. A record or a key
   takes about 70 bytes, so both fill up at about 14,000 answers. At the cap every vote is refused, and the paint page
   says the answer store is full; going further would mean splitting the records over more documents. Votes are also

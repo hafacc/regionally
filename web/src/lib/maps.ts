@@ -134,11 +134,6 @@ export const MIN_COLORS = 2;
 /** Most colors anyone is given. */
 export const MAX_COLORS = 7;
 
-/** A random number of colors, from `MIN_COLORS` to `MAX_COLORS`. */
-export function randomColorCount(random: () => number = Math.random): number {
-  return MIN_COLORS + Math.floor(random() * (MAX_COLORS - MIN_COLORS + 1));
-}
-
 /** What a piece's share of a group is measured in. */
 export type WeightKind = "count" | "area" | "population";
 
