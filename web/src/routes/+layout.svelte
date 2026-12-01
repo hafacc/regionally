@@ -3,7 +3,6 @@
   import { BASE_PATH } from "#lib/base.ts";
   import EmulatorBadge from "#lib/components/emulator-badge.svelte";
   import { backend, session, startSession } from "#lib/session.svelte.ts";
-  import { goto } from "$app/navigation";
 
   let { children } = $props();
 
@@ -12,8 +11,8 @@
   });
 
   async function signOut(): Promise<void> {
+    session.adminOpen = false;
     await backend.signOut();
-    await goto(`${BASE_PATH}/`);
   }
 </script>
 
@@ -30,6 +29,7 @@
   <header class="flex h-12 items-center justify-between gap-4 sm:h-16">
     <a
       href="{BASE_PATH}/"
+      onclick={() => (session.adminOpen = false)}
       class="text-lg font-extrabold tracking-tight text-text sm:text-xl"
     >
       Regionally
@@ -37,9 +37,13 @@
     {#if session.account}
       <nav class="flex items-center gap-4 text-sm font-semibold">
         {#if session.admin}
-          <a class="text-muted hover:text-text" href="{BASE_PATH}/admin/">
-            Admin
-          </a>
+          <button
+            type="button"
+            class="text-muted hover:text-text"
+            onclick={() => (session.adminOpen = !session.adminOpen)}
+          >
+            {session.adminOpen ? "Close admin" : "Admin"}
+          </button>
         {/if}
         <button
           type="button"

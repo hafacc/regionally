@@ -76,7 +76,7 @@ someone with access to the Google Cloud project can.
 
 3. From `web/`: `bun set-admin you@gmail.com`. It takes an email or a uid (Authentication →
    Users lists both), keeps the account's other claims, and prints the result. `--remove` takes the claim away.
-4. Sign out and back in on the site (or wait up to an hour for the token to refresh); an **Admin** link appears in the
+4. Sign out and back in on the site (or wait up to an hour for the token to refresh); an **Admin** button appears in the
    header.
 
 No service-account key is needed or kept in the repo. `bun rules` runs the script against the Auth emulator.
