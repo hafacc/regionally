@@ -216,9 +216,12 @@
 
     <Card class="flex flex-col gap-4">
       <div>
-        <h2 class="text-lg font-bold">Other splits</h2>
+        <h2 class="text-lg font-bold">All splits found</h2>
         <p class="text-sm text-muted">
-          The best splits found, best first. Tap one to show it above.
+          The best splits found, best first. Tap one to show it above. Colors
+          are only labels, and they don't match the colors you painted with.
+          Each split reuses the first one's colors where it can, so a color
+          usually marks about the same region.
         </p>
       </div>
       <ol

@@ -86,19 +86,31 @@
   }
 }
 
-/* "Show unpainted": the states still unpainted blink in ink three times. */
+/* Submit with states missing: the unpainted ones pulse toward ink twice,
+   slowly, so it draws the eye without strobing. */
 @keyframes flash-unpainted {
   0%,
   100% {
     fill: var(--color-unpainted);
   }
   50% {
-    fill: var(--color-flash);
+    fill: color-mix(in srgb, var(--color-flash) 60%, var(--color-unpainted));
   }
 }
 
 .flash-unpainted {
-  animation: flash-unpainted 0.5s ease-in-out 3;
+  animation: flash-unpainted 1.2s ease-in-out 2;
+}
+
+/* Unused colors' buttons blink their outline in step with the states. */
+@keyframes flash-unused {
+  50% {
+    border-color: var(--color-flash);
+  }
+}
+
+.flash-unused {
+  animation: flash-unused 1.2s ease-in-out 2;
 }
 
 /* Without motion they stay inked for the same time instead of blinking.
@@ -110,9 +122,20 @@
   }
 }
 
+@keyframes hold-unused {
+  from,
+  to {
+    border-color: var(--color-flash);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .flash-unpainted {
-    animation: hold-unpainted 1.5s linear 1;
+    animation: hold-unpainted 2.4s linear 1;
+  }
+
+  .flash-unused {
+    animation: hold-unused 2.4s linear 1;
   }
 }
 

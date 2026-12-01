@@ -12,6 +12,7 @@
     colorCount,
     colors = $bindable(),
     onchange,
+    notice = "",
   }: {
     /** The map being painted. */
     map: MapInfo;
@@ -23,10 +24,12 @@
     colors: number[];
     /** Called after every change to `colors`. */
     onchange: () => void;
+    /** A message shown over the bottom of the map, if not empty. */
+    notice?: string;
   } = $props();
 
-  /** How long "Show unpainted" blinks the unpainted states, in ms. */
-  const FLASH_MILLIS = 1500;
+  /** How long `showMissing` blinks what's missing, in ms. */
+  const FLASH_MILLIS = 2400;
 
   const shapes = $derived(shapesFor(map, atlas));
   const home = US_VIEW_BOX;
@@ -38,6 +41,10 @@
   });
   let viewBox = $state<[number, number, number, number]>([0, 0, 975, 610]);
   let hovered = $state<number | null>(null);
+  // The state last painted or tapped, named and outlined until another is.
+  let lastTouched = $state<number | null>(null);
+  // Said to screen readers once a stroke ends.
+  let announcement = $state("");
   let flashing = $state(false);
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   let svg: SVGSVGElement | undefined = $state();
@@ -66,6 +73,8 @@
   const painted = $derived(
     colors.filter((color) => color !== UNPAINTED).length,
   );
+  // With a mouse, the state under it; otherwise the last one touched.
+  const named = $derived(hovered ?? lastTouched);
   const usedCounts = $derived(
     Array.from({ length: colorCount }, (_, color) =>
       colors.reduce((count, value) => count + (value === color ? 1 : 0), 0),
@@ -102,7 +111,10 @@
         from.x + ((clientX - from.x) * index) / steps,
         from.y + ((clientY - from.y) * index) / steps,
       );
-      if (under !== null) setColor(under, activeColor);
+      if (under !== null) {
+        setColor(under, activeColor);
+        lastTouched = under;
+      }
     }
     lastPoint = { x: clientX, y: clientY };
   }
@@ -115,9 +127,22 @@
     if (stroke && stroke.size > 0) {
       history = [...history, stroke];
       onchange();
+      announcement = describeStroke([...stroke.keys()]);
     }
     stroke = null;
     lastPoint = null;
+  }
+
+  /** A stroke in words: "Painted Ohio Orange", "Painted 5 states Orange". */
+  function describeStroke(changed: number[]): string {
+    const color = colors[changed[0]];
+    const what =
+      changed.length === 1
+        ? shapes[changed[0]].name
+        : `${changed.length} states`;
+    return color === UNPAINTED
+      ? `Cleared ${what}`
+      : `Painted ${what} ${GROUP_NAMES[color]}`;
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -261,8 +286,8 @@
     onchange();
   }
 
-  // Restarted by every press, so a second press blinks again.
-  function showUnpainted(): void {
+  /** Blink the unpainted states and unused colors; again on a second call. */
+  export function showMissing(): void {
     clearTimeout(flashTimer);
     flashing = false;
     requestAnimationFrame(() => {
@@ -282,8 +307,10 @@
     {#each usedCounts as count, color (color)}
       <button
         type="button"
-        class="flex h-9 items-center gap-1.5 rounded-full border-2 py-1 pr-3 pl-1.5 text-sm font-semibold {activeColor ===
-        color
+        class="flex h-9 items-center gap-1.5 rounded-full border-2 py-1 pr-3 pl-1.5 text-sm font-semibold {flashing &&
+        count === 0
+          ? "flash-unused"
+          : ""} {activeColor === color
           ? "border-text bg-surface"
           : "border-transparent bg-surface-muted hover:bg-surface-hover"}"
         aria-pressed={activeColor === color}
@@ -301,8 +328,41 @@
 
   <!-- On a short, wide screen the map shrinks so the tools stay in view. -->
   <div
-    class="w-full max-w-[calc((100dvh-17rem)*1.6)] min-w-72 self-center overflow-hidden rounded-2xl bg-surface-muted"
+    class="w-full max-w-[calc((100dvh-17rem)*1.6)] min-w-72 self-center relative overflow-hidden rounded-2xl bg-surface-muted"
   >
+    <!-- On the map, so it's in view wherever the map is; it never blocks a tap. -->
+    <!-- Always displayed, even empty, so screen readers announce what fills it. -->
+    <p
+      class="pointer-events-none absolute bottom-2 left-1/2 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 text-center text-xs font-semibold text-danger sm:text-sm"
+      role="status"
+      data-testid="missing"
+    >
+      {#if notice}
+        <span
+          class="inline-block rounded-full bg-surface/95 px-3 py-1 shadow-sm"
+        >
+          {notice}
+        </span>
+      {/if}
+    </p>
+    {#if named !== null && shapes[named]}
+      <p
+        class="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-surface/90 px-2.5 py-1 text-sm text-muted shadow-sm"
+        data-testid="named"
+      >
+        <span
+          class="h-3 w-3 rounded-full"
+          style:background-color={groupFill(colors[named])}
+        ></span>
+        <span>
+          <span class="font-semibold text-text">{shapes[named].name}</span>
+          ·
+          {colors[named] === UNPAINTED
+            ? "not painted"
+            : GROUP_NAMES[colors[named]]}
+        </span>
+      </p>
+    {/if}
     <svg
       bind:this={svg}
       class="block h-auto w-full touch-none select-none {tool === "move"
@@ -339,6 +399,27 @@
         vector-effect="non-scaling-stroke"
         pointer-events="none"
       />
+      <!-- The named state, outlined rather than tinted: its fill is its color. -->
+      {#if named !== null && shapes[named]}
+        <path
+          d={shapes[named].path}
+          fill="none"
+          stroke="var(--color-surface)"
+          stroke-width="5"
+          stroke-linejoin="round"
+          vector-effect="non-scaling-stroke"
+          pointer-events="none"
+        />
+        <path
+          d={shapes[named].path}
+          fill="none"
+          stroke="var(--color-text)"
+          stroke-width="2.5"
+          stroke-linejoin="round"
+          vector-effect="non-scaling-stroke"
+          pointer-events="none"
+        />
+      {/if}
     </svg>
   </div>
 
@@ -382,14 +463,6 @@
       >
         Clear
       </button>
-      <button
-        type="button"
-        class={quiet}
-        disabled={painted === colors.length}
-        onclick={showUnpainted}
-      >
-        Show unpainted
-      </button>
     </div>
     <div class="flex gap-1.5">
       <button
@@ -414,14 +487,5 @@
     </div>
   </div>
 
-  <p class="flex min-h-5 justify-between gap-3 text-sm text-muted">
-    <span aria-live="polite">
-      {#if hovered !== null && shapes[hovered]}
-        {shapes[hovered].name}
-      {/if}
-    </span>
-    <span class="tabular-nums" data-testid="painted">
-      {painted} of {colors.length} states painted
-    </span>
-  </p>
+  <p class="sr-only" aria-live="polite">{announcement}</p>
 </div>

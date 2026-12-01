@@ -110,17 +110,16 @@ test("sign in, paint, submit once, see results, then admin", async ({
 
   // Painting: the dealt colors, and no way to pick another number.
   await expect(
-    page.getByRole("heading", { name: "Paint the states into 3 regions" }),
+    page.getByRole("heading", {
+      name: "Paint the states into 3 regions",
+    }),
   ).toBeVisible();
   await expect(
     page.getByRole("toolbar", { name: "Colors" }).getByRole("button"),
   ).toHaveText(["Orange 0", "Light blue 0", "Green 0"]);
   await expect(page.getByRole("group", { name: /colors/i })).toHaveCount(0);
   await expect(page.locator("select")).toHaveCount(0);
-  await expect(page.getByTestId("painted")).toHaveText(
-    "0 of 50 states painted",
-  );
-  await expect(page.getByRole("button", { name: "Submit" })).toBeDisabled();
+  await expect(page.getByTestId("painted")).toHaveText("0/50");
 
   // A click paints only the state under it; a click on DC paints Maryland
   // (index 19).
@@ -133,10 +132,21 @@ test("sign in, paint, submit once, see results, then admin", async ({
   );
   await expect(colorButton(page, "Green")).toHaveText("Green 5");
 
-  // Show unpainted blinks exactly the unpainted states, then stops.
+  // The last state painted is named and outlined.
+  await expect(page.getByTestId("named")).toContainText("Maryland · Green");
+
+  // Submit with states unpainted blinks exactly those, says how many, and
+  // asks nothing.
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.getByRole("button", { name: "Show unpainted" }).click();
+  await page.getByRole("button", { name: "Submit" }).click();
   await expect(page.locator("path.flash-unpainted")).toHaveCount(45);
+  await expect(page.getByTestId("missing")).toHaveText(
+    "Paint 45 more states and use 2 more colors to submit.",
+  );
+  await expect(page.locator("button.flash-unused")).toHaveCount(2);
+  await expect(
+    page.getByRole("dialog", { name: "Submit for good?" }),
+  ).toBeHidden();
   await expect(piece(page, 0)).not.toHaveClass(/flash-unpainted/);
   await page.waitForTimeout(250);
   await page.screenshot({ path: `${SCREENSHOTS}/painting-flash-desktop.png` });
@@ -144,9 +154,7 @@ test("sign in, paint, submit once, see results, then admin", async ({
 
   // The draft survives a reload.
   await page.reload();
-  await expect(page.getByTestId("painted")).toHaveText(
-    "5 of 50 states painted",
-  );
+  await expect(page.getByTestId("painted")).toHaveText("5/50");
   await page.evaluate((draftKey) => {
     localStorage.setItem(
       draftKey,
@@ -154,9 +162,7 @@ test("sign in, paint, submit once, see results, then admin", async ({
     );
   }, DRAFT_KEY);
   await page.reload();
-  await expect(page.getByTestId("painted")).toHaveText(
-    "50 of 50 states painted",
-  );
+  await expect(page.getByTestId("painted")).toHaveText("50/50");
   await page.screenshot({ path: `${SCREENSHOTS}/painting-desktop.png` });
 
   // Submitting asks first; Keep painting saves nothing.
