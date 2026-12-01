@@ -8,6 +8,7 @@ import {
 import { type Method, type MethodResult, Weighting } from "./run";
 import { answerHash, type SampleEntry, updateSample } from "./sample";
 import { emptySummary, foldAnswers, type PairSummary, shares } from "./summary";
+import { groupTies, type TieGroup } from "./ties";
 
 /** One saved answer as the worker needs it. */
 export interface WorkerAnswer {
@@ -31,6 +32,8 @@ export interface ComputeRequest {
   groupCount: number;
   /** Which method. */
   method: Method;
+  /** Whether to also group the near-identical ways. */
+  groupTies?: boolean;
 }
 
 /** One method's result for one weighting and k, with what it was built on. */
@@ -41,6 +44,8 @@ export interface ComputedResult extends MethodResult {
   sampleSize: number;
   /** How long this request took, in milliseconds. */
   millis: number;
+  /** The ways grouped with those too close to tell apart, when asked for. */
+  ties?: TieGroup[];
 }
 
 /** What the worker sends back. */
@@ -189,6 +194,14 @@ scope.onmessage = (event: MessageEvent<ComputeRequest>) => {
     const result = resultFor(state, request, (stage) =>
       scope.postMessage({ kind: "progress", requestId, stage }),
     );
+    const ties = request.groupTies
+      ? groupTies(
+          result.ways,
+          weightingFor(state, request.weightKind, () => {}).sample,
+          pieceWeights(map.pieceIds, request.weightKind),
+          request.groupCount,
+        )
+      : undefined;
     scope.postMessage({
       kind: "result",
       requestId,
@@ -197,6 +210,7 @@ scope.onmessage = (event: MessageEvent<ComputeRequest>) => {
         answerCount: state.answers.size,
         sampleSize: state.sample.length,
         millis: performance.now() - started,
+        ties,
       },
     });
   } catch (error) {

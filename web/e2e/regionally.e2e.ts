@@ -185,6 +185,9 @@ test("sign in, paint, submit once, see results, then admin", async ({
     page.getByRole("heading", { name: "Best split into 4 regions" }),
   ).toBeVisible();
   await expect(page.getByRole("group", { name: "Method" })).toHaveCount(0);
+  await expect(
+    page.getByRole("group", { name: "Near-identical splits" }),
+  ).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Group size by" })).toHaveCount(
     0,
   );
@@ -249,6 +252,19 @@ test("sign in, paint, submit once, see results, then admin", async ({
     page.getByRole("heading", { name: "Best split into 4 regions" }),
   ).toBeVisible();
   await expect(page.getByTestId("shown-loss")).toBeVisible();
+  // Grouping near-identical splits never adds cards.
+  const cards = page.getByTestId("ways").getByRole("button");
+  await page.getByRole("button", { name: "Exact" }).click();
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+  const apart = await cards.count();
+  await page.getByRole("button", { name: "Grouped" }).click();
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+  expect(await cards.count()).toBeLessThanOrEqual(apart);
+  await expect(cards.first()).toBeVisible();
+  await page.screenshot({
+    path: `${SCREENSHOTS}/admin-grouped-desktop.png`,
+    fullPage: true,
+  });
   await page.getByRole("button", { name: "All answers" }).click();
   const submissions = page.getByTestId("submissions").locator("li");
   await expect(submissions).toHaveCount(31);
