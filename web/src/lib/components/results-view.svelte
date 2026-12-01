@@ -1,10 +1,6 @@
 <script lang="ts">
   import { compute } from "../analysis/client";
-  import {
-    distinctPieces,
-    MAX_LISTED_WAYS,
-    type Method,
-  } from "../analysis/run";
+  import { MAX_LISTED_WAYS, type Method } from "../analysis/run";
   import type { ComputedResult } from "../analysis/worker";
   import type { Atlas } from "../atlas";
   import type { StoredAnswer } from "../backend";
@@ -199,9 +195,7 @@
       <div>
         <h2 class="text-lg font-bold">Other splits</h2>
         <p class="text-sm text-muted">
-          The best splits found, best first. Each differs from the ones before
-          it by at least {distinctPieces(map.pieceIds.length)} states. Tap one
-          to show it above.
+          The best splits found, best first. Tap one to show it above.
         </p>
       </div>
       <ol
