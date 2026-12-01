@@ -8,6 +8,13 @@
   import { decodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { backend } from "#lib/session.svelte.ts";
 
+  let {
+    onready,
+  }: {
+    /** Called once its first content is drawn, or has failed to load. */
+    onready?: () => void;
+  } = $props();
+
   /** Submissions shown at first, and added by each "Show more". */
   const PAGE_SIZE = 48;
 
@@ -25,6 +32,7 @@
       .catch((error) => {
         console.warn("atlas", error);
         failure = "The map couldn't load. Reload to try again.";
+        onready?.();
       });
   });
 
@@ -41,6 +49,7 @@
       .catch((error) => {
         console.warn("answers", error);
         failure = "The answers couldn't load. Reload to try again.";
+        onready?.();
       });
   });
 
@@ -73,9 +82,9 @@
 {#if failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
 {:else if !atlas || answers === null}
-  <p class="text-muted">Loading the answers…</p>
+  <!-- Blank until drawn: the splash covers it on a full page load. -->
 {:else if tab === "results"}
-  <ResultsView {atlas} {answers} admin />
+  <ResultsView {atlas} {answers} admin {onready} />
 {:else if answers.length === 0}
   <p class="text-muted">No answers yet.</p>
 {:else}

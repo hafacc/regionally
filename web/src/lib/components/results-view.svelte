@@ -25,6 +25,7 @@
     atlas,
     answers,
     admin = false,
+    onready,
   }: {
     /** Projected shapes. */
     atlas: Atlas;
@@ -32,6 +33,8 @@
     answers: readonly StoredAnswer[];
     /** Whether to offer the fast method and the group-size choice. */
     admin?: boolean;
+    /** Called once its first content is drawn, or has failed to load. */
+    onready?: () => void;
   } = $props();
 
   const map = STATES_MAP;
@@ -40,9 +43,10 @@
     (_, index) => [MIN_COLORS + index, String(MIN_COLORS + index)] as const,
   );
 
-  // undefined: still working it out; null: no answers yet.
+  // undefined: not worked out yet; null: no answers yet. While a new choice
+  // is worked out, the last result stays up, dimmed.
   let result = $state.raw<ComputedResult | null | undefined>(undefined);
-  let stage = $state("");
+  let working = $state(true);
   let groupCount = $state(4);
   let weightKind = $state<WeightKind>("count");
   let method = $state<Method>("exact");
@@ -62,21 +66,24 @@
       method,
     };
     let live = true;
-    result = undefined;
-    selected = 0;
-    stage = "";
+    working = true;
     failure = "";
-    compute(request, (next) => {
-      if (live) stage = next;
-    })
+    compute(request)
       .then((computed) => {
-        if (live) result = computed;
+        if (live) {
+          result = computed;
+          selected = 0;
+        }
       })
       .catch((error) => {
         console.warn("results", error);
         if (live) {
           failure = "Results couldn't be worked out. Reload to try again.";
         }
+      })
+      .finally(() => {
+        if (live) working = false;
+        onready?.();
       });
     return () => {
       live = false;
@@ -120,130 +127,135 @@
   <p class="text-sm text-danger" role="alert">{failure}</p>
 {/if}
 
-{#if result === null}
-  <Card data-testid="no-answers">
-    <p class="text-muted">No answers yet.</p>
-  </Card>
-{:else if result === undefined}
-  <p class="text-muted" data-testid="working">
-    Computing{stage ? `: ${stage.toLowerCase()}` : ""}…
-  </p>
-{:else if result.ways.length === 0}
-  <Card>
-    <p class="text-muted">No splits for these settings.</p>
-  </Card>
-{:else if shown}
-  <div bind:this={shownCard} class="scroll-mt-4">
-    <Card class="flex flex-col gap-3">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 class="text-lg font-bold">
-          {selected === 0
-            ? `Best split into ${groupCount} regions`
-            : `Option ${selected + 1} for ${groupCount} regions`}
-        </h2>
-        <p class="text-sm text-muted" data-testid="answer-count">
-          From {result.answerCount.toLocaleString()}
-          {result.answerCount === 1 ? "answer" : "answers"}
-        </p>
-      </div>
-      <div class="w-full max-w-[calc((100dvh-14rem)*1.6)] self-center">
-        <GroupMap
-          {map}
-          {atlas}
-          labels={shown.labels}
-          label={selected === 0
-            ? `Best split into ${groupCount} regions`
-            : `Option ${selected + 1} for ${groupCount} regions`}
-        />
-      </div>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap gap-3 text-xs text-muted">
-          {#each Array.from(
-            { length: groupCount },
-            (_, group) => group,
-          ) as group (group)}
-            <span class="flex items-center gap-1">
-              <span
-                class="h-3 w-3 rounded-sm"
-                style:background-color={groupFill(group)}
-              ></span>
-              Region {group + 1}
-            </span>
-          {/each}
-        </div>
-        {#if admin}
-          <p class="text-xs text-muted" data-testid="shown-loss">
-            Loss {bits(shown.loss)},
-            {(result.millis / 1000).toFixed(1)} s{method === "exact" &&
-            result.sampleSize < result.answerCount
-              ? `, sample of ${result.sampleSize.toLocaleString()}`
-              : ""}
-          </p>
-        {/if}
-      </div>
+<!-- Same gaps as the page, so wrapping doesn't move anything. -->
+<div
+  class="flex flex-col gap-3 transition-opacity sm:gap-4"
+  class:opacity-50={working && result}
+  aria-busy={working}
+>
+  {#if result === null}
+    <Card data-testid="no-answers">
+      <p class="text-muted">No answers yet.</p>
     </Card>
-  </div>
-
-  <Card class="flex flex-col gap-4">
-    <div>
-      <h2 class="text-lg font-bold">Other splits</h2>
-      <p class="text-sm text-muted">
-        The best splits found, best first. Each differs from the ones before it
-        by at least {distinctPieces(map.pieceIds.length)} states. Tap one to
-        show it above.
-      </p>
-    </div>
-    <ol
-      class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3"
-      data-testid="ways"
-    >
-      {#each result.ways.slice(0, MAX_LISTED_WAYS) as way, index (index)}
-        <li>
-          <button
-            type="button"
-            class="flex w-full flex-col gap-1.5 rounded-xl p-2 text-left {selected ===
-            index
-              ? "bg-accent-soft ring-2 ring-accent"
-              : "bg-surface-muted hover:bg-surface-hover"}"
-            aria-pressed={selected === index}
-            onclick={() => choose(index)}
-          >
-            <span class="text-sm font-bold">{index + 1}</span>
-            <GroupMap
-              {map}
-              {atlas}
-              labels={way.labels}
-              label="Option {index + 1} for {groupCount} regions"
-            />
-          </button>
-        </li>
-      {/each}
-    </ol>
-    <details class="text-sm text-muted">
-      <summary class="cursor-pointer font-semibold text-text">
-        How this works
-      </summary>
-      <div class="mt-2 flex max-w-prose flex-col gap-2">
-        <p>
-          Each split is scored by how far it is from each answer: how many bits
-          it takes to say which region a state is in on one map, knowing its
-          region on the other, both ways, averaged over all answers. The best
-          split has the lowest score.
-        </p>
-        {#if admin}
-          <p>
-            <strong>Fast</strong> keeps one running total per pair of states:
-            each answer adds to the pairs it puts together, more when their
-            region is small. A split's score is the chance that two states it
-            puts together are apart in an answer, weighted by how small the
-            region it breaks is.
+  {:else if result === undefined}
+    <!-- Blank until drawn: the splash covers it on a full page load. -->
+  {:else if result.ways.length === 0}
+    <Card>
+      <p class="text-muted">No splits for these settings.</p>
+    </Card>
+  {:else if shown}
+    <div bind:this={shownCard} class="scroll-mt-4">
+      <Card class="flex flex-col gap-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+          <h2 class="text-lg font-bold">
+            {selected === 0
+              ? `Best split into ${groupCount} regions`
+              : `Option ${selected + 1} for ${groupCount} regions`}
+          </h2>
+          <p class="text-sm text-muted" data-testid="answer-count">
+            From {result.answerCount.toLocaleString()}
+            {result.answerCount === 1 ? "answer" : "answers"}
           </p>
-        {/if}
-        <p>
-          Every answer counts for every number of regions, whatever its number
-          of colors. Splits that differ in only a few states count as one.
+        </div>
+        <div class="w-full max-w-[calc((100dvh-14rem)*1.6)] self-center">
+          <GroupMap
+            {map}
+            {atlas}
+            labels={shown.labels}
+            label={selected === 0
+              ? `Best split into ${groupCount} regions`
+              : `Option ${selected + 1} for ${groupCount} regions`}
+          />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-3 text-xs text-muted">
+            {#each Array.from(
+              { length: groupCount },
+              (_, group) => group,
+            ) as group (group)}
+              <span class="flex items-center gap-1">
+                <span
+                  class="h-3 w-3 rounded-sm"
+                  style:background-color={groupFill(group)}
+                ></span>
+                Region {group + 1}
+              </span>
+            {/each}
+          </div>
+          {#if admin}
+            <p class="text-xs text-muted" data-testid="shown-loss">
+              Loss {bits(shown.loss)},
+              {(result.millis / 1000).toFixed(1)} s{method === "exact" &&
+              result.sampleSize < result.answerCount
+                ? `, sample of ${result.sampleSize.toLocaleString()}`
+                : ""}
+            </p>
+          {/if}
+        </div>
+      </Card>
+    </div>
+
+    <Card class="flex flex-col gap-4">
+      <div>
+        <h2 class="text-lg font-bold">Other splits</h2>
+        <p class="text-sm text-muted">
+          The best splits found, best first. Each differs from the ones before
+          it by at least {distinctPieces(map.pieceIds.length)} states. Tap one
+          to show it above.
         </p>
       </div>
-    </details>
-  </Card>
-{/if}
+      <ol
+        class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3"
+        data-testid="ways"
+      >
+        {#each result.ways.slice(0, MAX_LISTED_WAYS) as way, index (index)}
+          <li>
+            <button
+              type="button"
+              class="flex w-full flex-col gap-1.5 rounded-xl p-2 text-left {selected ===
+              index
+                ? "bg-accent-soft ring-2 ring-accent"
+                : "bg-surface-muted hover:bg-surface-hover"}"
+              aria-pressed={selected === index}
+              onclick={() => choose(index)}
+            >
+              <span class="text-sm font-bold">{index + 1}</span>
+              <GroupMap
+                {map}
+                {atlas}
+                labels={way.labels}
+                label="Option {index + 1} for {groupCount} regions"
+              />
+            </button>
+          </li>
+        {/each}
+      </ol>
+      <details class="text-sm text-muted">
+        <summary class="cursor-pointer font-semibold text-text">
+          How this works
+        </summary>
+        <div class="mt-2 flex max-w-prose flex-col gap-2">
+          <p>
+            Each split is scored by how far it is from each answer: how many
+            bits it takes to say which region a state is in on one map, knowing
+            its region on the other, both ways, averaged over all answers. The
+            best split has the lowest score.
+          </p>
+          {#if admin}
+            <p>
+              <strong>Fast</strong> keeps one running total per pair of states:
+              each answer adds to the pairs it puts together, more when their
+              region is small. A split's score is the chance that two states it
+              puts together are apart in an answer, weighted by how small the
+              region it breaks is.
+            </p>
+          {/if}
+          <p>
+            Every answer counts for every number of regions, whatever its number
+            of colors. Splits that differ in only a few states count as one.
+          </p>
+        </div>
+      </details>
+    </Card>
+  {/if}
+</div>
