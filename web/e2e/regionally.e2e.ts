@@ -1,0 +1,252 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { expect, type Page, test } from "@playwright/test";
+
+const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
+
+/** The local backend's one account and its keys, as `local-backend.ts`. */
+const LOCAL_UID = "local-user";
+const DEAL_KEY = `regionally:deal:${LOCAL_UID}:states`;
+const DRAFT_KEY = `regionally:draft:${LOCAL_UID}:states`;
+
+function piece(page: Page, index: number) {
+  return page.locator(`path[data-index="${index}"]`);
+}
+
+/**
+ * Click a point that is on the piece itself (its box's center can be a
+ * neighbor's, as for Maryland or Michigan): the one nearest the middle of
+ * the piece's own points that the page reports as the piece.
+ */
+async function clickPiece(page: Page, index: number): Promise<void> {
+  const point = await piece(page, index).evaluate((element) => {
+    const path = element as SVGPathElement;
+    path.scrollIntoView({ block: "center", inline: "center" });
+    const matrix = path.getScreenCTM();
+    if (!matrix) throw new Error("map not laid out");
+    const box = path.getBBox();
+    const inside: DOMPoint[] = [];
+    for (let row = 0; row <= 20; row++) {
+      for (let column = 0; column <= 20; column++) {
+        const candidate = new DOMPoint(
+          box.x + (box.width * column) / 20,
+          box.y + (box.height * row) / 20,
+        );
+        if (path.isPointInFill(candidate)) inside.push(candidate);
+      }
+    }
+    const middleX = inside.reduce((sum, at) => sum + at.x, 0) / inside.length;
+    const middleY = inside.reduce((sum, at) => sum + at.y, 0) / inside.length;
+    inside.sort(
+      (left, right) =>
+        Math.hypot(left.x - middleX, left.y - middleY) -
+        Math.hypot(right.x - middleX, right.y - middleY),
+    );
+    for (const candidate of inside) {
+      const onScreen = candidate.matrixTransform(matrix);
+      if (document.elementFromPoint(onScreen.x, onScreen.y) === path) {
+        return { x: onScreen.x, y: onScreen.y };
+      }
+    }
+    throw new Error("no point on the piece to click");
+  });
+  await page.mouse.click(point.x, point.y);
+}
+
+/** DC's center in the atlas's projected coordinates. */
+const DC_CENTER = { x: 827.8, y: 267.3 };
+
+async function clickMapPoint(
+  page: Page,
+  point: { x: number; y: number },
+): Promise<void> {
+  const screen = await page
+    .locator("svg[role=application]")
+    .evaluate((svg, { x, y }) => {
+      svg.scrollIntoView({ block: "center" });
+      const matrix = (svg as SVGSVGElement).getScreenCTM();
+      if (!matrix) throw new Error("map not laid out");
+      const onScreen = new DOMPoint(x, y).matrixTransform(matrix);
+      return { x: onScreen.x, y: onScreen.y };
+    }, point);
+  await page.mouse.click(screen.x, screen.y);
+}
+
+function colorButton(page: Page, name: string) {
+  return page
+    .getByRole("toolbar", { name: "Colors" })
+    .getByRole("button", { name: new RegExp(`^${name} \\d`) });
+}
+
+test("sign in, paint, submit once, see results, then admin", async ({
+  page,
+}) => {
+  const seeded = execFileSync("bun", [
+    fileURLToPath(new URL("camps.ts", import.meta.url)),
+  ]).toString();
+
+  // Landing: a blurb and Google sign-in, nothing else to pick.
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const signIn = page.getByRole("button", { name: "Sign in with Google" });
+  await expect(signIn).toBeEnabled();
+  await expect(page.locator("select")).toHaveCount(0);
+  await expect(page.getByRole("img")).toBeVisible();
+  await page.screenshot({ path: `${SCREENSHOTS}/landing-desktop.png` });
+
+  // Thirty other people have answered; this account is dealt 3 colors.
+  await page.evaluate(
+    ([answers, dealKey]) => {
+      localStorage.setItem("regionally:local:answers", answers);
+      localStorage.setItem(
+        "regionally:local:voters",
+        JSON.stringify(Array.from({ length: 30 }, (_, index) => `p${index}`)),
+      );
+      localStorage.setItem(dealKey, "3");
+    },
+    [seeded, DEAL_KEY],
+  );
+  await signIn.click();
+  await expect(page).toHaveURL(/\/paint\/$/);
+
+  // Painting: the dealt colors, and no way to pick another number.
+  await expect(
+    page.getByRole("heading", { name: "Paint the states into 3 regions" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("toolbar", { name: "Colors" }).getByRole("button"),
+  ).toHaveText(["Orange 0", "Light blue 0", "Green 0"]);
+  await expect(page.getByRole("group", { name: /colors/i })).toHaveCount(0);
+  await expect(page.locator("select")).toHaveCount(0);
+  await expect(page.getByTestId("painted")).toHaveText(
+    "0 of 50 states painted",
+  );
+  await expect(page.getByRole("button", { name: "Submit" })).toBeDisabled();
+
+  // A click paints only the state under it; a click on DC paints Maryland
+  // (index 19).
+  await colorButton(page, "Green").click();
+  for (const index of [0, 1, 2, 3]) await clickPiece(page, index);
+  await clickMapPoint(page, DC_CENTER);
+  await expect(piece(page, 19)).toHaveAttribute(
+    "style",
+    (await piece(page, 0).getAttribute("style")) ?? "",
+  );
+  await expect(colorButton(page, "Green")).toHaveText("Green 5");
+
+  // Show unpainted blinks exactly the unpainted states, then stops.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole("button", { name: "Show unpainted" }).click();
+  await expect(page.locator("path.flash-unpainted")).toHaveCount(45);
+  await expect(piece(page, 0)).not.toHaveClass(/flash-unpainted/);
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${SCREENSHOTS}/painting-flash-desktop.png` });
+  await expect(page.locator("path.flash-unpainted")).toHaveCount(0);
+
+  // The draft survives a reload.
+  await page.reload();
+  await expect(page.getByTestId("painted")).toHaveText(
+    "5 of 50 states painted",
+  );
+  await page.evaluate((draftKey) => {
+    localStorage.setItem(
+      draftKey,
+      "0".repeat(20) + "1".repeat(20) + "2".repeat(10),
+    );
+  }, DRAFT_KEY);
+  await page.reload();
+  await expect(page.getByTestId("painted")).toHaveText(
+    "50 of 50 states painted",
+  );
+  await page.screenshot({ path: `${SCREENSHOTS}/painting-desktop.png` });
+
+  // Submitting asks first; Keep painting saves nothing.
+  const dialog = page.getByRole("dialog", { name: "Submit for good?" });
+  await page.getByRole("button", { name: "Submit" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep painting" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/paint\/$/);
+  await page.getByRole("button", { name: "Submit" }).click();
+  await dialog.getByRole("button", { name: "Submit for good" }).click();
+
+  // Results: the exact method only, with a choice of how many groups.
+  await expect(page).toHaveURL(/\/results\/$/);
+  await expect(page.getByTestId("answer-count")).toHaveText("From 31 answers");
+  await expect(
+    page.getByRole("heading", { name: "Best split into 4 regions" }),
+  ).toBeVisible();
+  await expect(page.getByRole("group", { name: "Method" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Group size by" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "2", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Best split into 2 regions" }),
+  ).toBeVisible();
+  const ways = page.getByTestId("ways").getByRole("button");
+  await expect(ways.first()).toHaveAttribute("aria-pressed", "true");
+  expect(await ways.count()).toBeGreaterThan(1);
+  expect(await ways.count()).toBeLessThanOrEqual(10);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: `${SCREENSHOTS}/results-desktop.png` });
+  await ways.nth(1).click();
+  await expect(
+    page.getByRole("heading", { name: "Option 2 for 2 regions" }),
+  ).toBeVisible();
+
+  // One answer per account, and no draft left behind.
+  const stored = await page.evaluate((draftKey) => {
+    const answers = JSON.parse(
+      localStorage.getItem("regionally:local:answers") ?? "[]",
+    );
+    return {
+      count: answers.length,
+      last: answers.at(-1),
+      draft: localStorage.getItem(draftKey),
+    };
+  }, DRAFT_KEY);
+  expect(stored.count).toBe(31);
+  expect(Object.keys(stored.last).sort()).toEqual([
+    "assignment",
+    "colorCount",
+    "day",
+    "id",
+  ]);
+  expect(stored.last.id).toBe("31");
+  expect(stored.draft).toBeNull();
+
+  // Later visits go straight to the results, and admin is closed to them.
+  for (const path of ["/", "/paint/", "/admin/"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/results\/$/);
+  }
+  await expect(page.getByRole("link", { name: "Admin" })).toHaveCount(0);
+
+  // An admin gets the admin view: every answer, and the extra controls.
+  await page.evaluate((uid) => {
+    localStorage.setItem("regionally:local:admins", JSON.stringify([uid]));
+  }, LOCAL_UID);
+  await page.reload();
+  await page.getByRole("link", { name: "Admin" }).click();
+  await expect(page).toHaveURL(/\/admin\/$/);
+  await expect(page.getByTestId("submission-count")).toHaveText("31 answers");
+  await page.getByRole("button", { name: "Fast" }).click();
+  await page.getByRole("button", { name: "Population" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Best split into 4 regions" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("shown-loss")).toBeVisible();
+  await page.getByRole("button", { name: "All answers" }).click();
+  const submissions = page.getByTestId("submissions").locator("li");
+  await expect(submissions).toHaveCount(31);
+  await expect(submissions.first()).toContainText("3 colors");
+  await page.screenshot({ path: `${SCREENSHOTS}/admin-desktop.png` });
+
+  // Signing out goes back to the start.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(
+    page.getByRole("button", { name: "Sign in with Google" }),
+  ).toBeVisible();
+});

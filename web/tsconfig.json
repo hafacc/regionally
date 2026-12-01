@@ -1,0 +1,12 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    // Without bun-types the `bun:test` imports fail to resolve.
+    "types": ["$app/types", "bun", "node"],
+    "strict": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src", "scripts/**/*.ts", "tests/**/*.ts", "e2e/**/*.ts", "*.ts"]
+}

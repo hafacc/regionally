@@ -1,0 +1,9 @@
+.DS_Store
+*.un~
+
+# Firebase emulator debug logs
+firestore-debug.log
+firebase-debug.log
+ui-debug.log
+pubsub-debug.log
+firebase-export-*

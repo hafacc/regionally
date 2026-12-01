@@ -1,0 +1,52 @@
+{
+  "private": true,
+  "name": "regionally-web",
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "imports": {
+    "#lib": "./src/lib",
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "prepare": "svelte-kit sync",
+    "dev": "vite dev",
+    "export": "vite build",
+    "fmt": "biome check --write",
+    "lint": "svelte-kit sync && svelte-check --fail-on-warnings && tsc --noEmit && biome check",
+    "test": "bun test tests/vi.test.ts tests/maps.test.ts tests/analysis.test.ts",
+    "rules": "firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-regionally-rules 'bun test tests/rules.test.ts tests/set-admin.test.ts'",
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "county-stats": "bun run scripts/county-stats.ts",
+    "bench": "bun run scripts/bench.ts",
+    "dev:emulated": "firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-regionally 'VITE_EMULATORS=1 vite dev --port 3001 --strictPort'",
+    "set-admin": "bun run scripts/set-admin.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.4",
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@playwright/test": "^1.64.1",
+    "@sveltejs/adapter-static": "^4.0.0",
+    "@sveltejs/kit": "^3.1.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/bun": "^1.4.4",
+    "@types/d3-geo": "^3.1.1",
+    "@types/node": "^26.6.6",
+    "@types/topojson-client": "^3.1.5",
+    "@types/topojson-specification": "^1.0.5",
+    "d3-geo": "^3.1.2",
+    "firebase": "^13.1.0",
+    "firebase-admin": "^14.5.1",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.7",
+    "tailwindcss": "^4.3.3",
+    "topojson-client": "^3.1.0",
+    "typescript": "~6.0.3",
+    "us-atlas": "^3.0.1",
+    "vite": "^8.3.5"
+  }
+}

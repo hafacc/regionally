@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+/* Semantic tokens: components name a role (surface, muted, accent), never a
+   raw color, so dark mode is this file alone. Cool survey-map paper, slate
+   ink and a lake-blue accent, so the painted group colors are the only loud
+   thing on screen; the seven group colors follow Okabe and Ito's
+   colorblind-safe set. `static` emits every variable even when no utility
+   names it, since the maps read the group and line colors from script. */
+@theme static {
+  --color-bg: #eef1f0;
+  --color-surface: #ffffff;
+  --color-surface-muted: #e3e8e6;
+  --color-surface-hover: #d7dedb;
+  --color-text: #15212b;
+  --color-muted: #56636c;
+  --color-faint: #8f9aa2;
+  --color-border: rgba(21, 33, 43, 0.12);
+
+  --color-accent: #1d5d7e;
+  --color-accent-ink: #154a66;
+  --color-accent-soft: #dceaf1;
+  --color-on-accent: #ffffff;
+
+  --color-pending: #9a5b0b;
+  --color-pending-soft: #f6ead6;
+
+  --color-danger: #b42318;
+  --color-danger-soft: rgba(180, 35, 24, 0.1);
+
+  --color-unpainted: #d3dad7;
+  --color-flash: #15212b;
+  --color-piece-line: rgba(255, 255, 255, 0.7);
+  --color-state-line: rgba(21, 33, 43, 0.5);
+
+  --color-group-0: #e69f00;
+  --color-group-1: #56b4e9;
+  --color-group-2: #009e73;
+  --color-group-3: #f0e442;
+  --color-group-4: #0072b2;
+  --color-group-5: #d55e00;
+  --color-group-6: #cc79a7;
+
+  --shadow-card: 0 1px 2px rgba(21, 33, 43, 0.06);
+
+  --font-sans:
+    "Public Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #0f1519;
+    --color-surface: #172026;
+    --color-surface-muted: #1f2a31;
+    --color-surface-hover: #28353d;
+    --color-text: #e6ecea;
+    --color-muted: #9aa7ae;
+    --color-faint: #66737b;
+    --color-border: rgba(230, 236, 234, 0.12);
+
+    --color-accent: #6fb3d6;
+    --color-accent-ink: #93c8e3;
+    --color-accent-soft: rgba(111, 179, 214, 0.16);
+    --color-on-accent: #0b1620;
+
+    --color-pending: #e3b25a;
+    --color-pending-soft: rgba(227, 178, 90, 0.15);
+
+    --color-danger: #f08080;
+    --color-danger-soft: rgba(240, 128, 128, 0.14);
+
+    --color-unpainted: #2c3940;
+    --color-flash: #e6ecea;
+    --color-piece-line: rgba(15, 21, 25, 0.6);
+    --color-state-line: rgba(230, 236, 234, 0.55);
+
+    --color-group-0: #f0b23a;
+    --color-group-1: #74c3ef;
+    --color-group-2: #2bb98f;
+    --color-group-3: #f2e868;
+    --color-group-4: #3f97d6;
+    --color-group-5: #e9793a;
+    --color-group-6: #d896bb;
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
+
+/* "Show unpainted": the states still unpainted blink in ink three times. */
+@keyframes flash-unpainted {
+  0%,
+  100% {
+    fill: var(--color-unpainted);
+  }
+  50% {
+    fill: var(--color-flash);
+  }
+}
+
+.flash-unpainted {
+  animation: flash-unpainted 0.5s ease-in-out 3;
+}
+
+/* Without motion they stay inked for the same time instead of blinking.
+   An animation outranks the inline fill, which a plain rule couldn't. */
+@keyframes hold-unpainted {
+  from,
+  to {
+    fill: var(--color-flash);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash-unpainted {
+    animation: hold-unpainted 1.5s linear 1;
+  }
+}
+
+html,
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:root {
+  color-scheme: light dark;
+}

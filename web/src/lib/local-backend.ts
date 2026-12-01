@@ -1,0 +1,92 @@
+import type { Account, Backend, StoredAnswer } from "./backend";
+import { utcDay } from "./backend";
+
+/** The one pretend account this backend signs in. */
+const LOCAL_ACCOUNT: Account = { uid: "local-user", name: "Local tester" };
+
+/** Where this backend keeps things in `localStorage`. */
+export const LOCAL_KEYS = {
+  /** Present while signed in. */
+  account: "regionally:local:account",
+  /** Every answer, as `StoredAnswer[]`. */
+  answers: "regionally:local:answers",
+  /** Uids that have voted (kept apart from the answers, as in Firestore). */
+  voters: "regionally:local:voters",
+  /** Uids that are admins; set by hand or by a test. */
+  admins: "regionally:local:admins",
+} as const;
+
+function readList<Item>(key: string): Item[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Everything in this browser, for working on the app without Firebase: a
+ * pretend Google sign-in, and answers, votes and admins in `localStorage`.
+ * The dev server uses it when no Firebase config is pasted in, and the
+ * end-to-end checks build with it.
+ */
+export function localBackend(): Backend {
+  const listeners = new Set<(account: Account | null) => void>();
+  const current = (): Account | null => {
+    try {
+      return localStorage.getItem(LOCAL_KEYS.account) ? LOCAL_ACCOUNT : null;
+    } catch {
+      return null;
+    }
+  };
+  const announce = () => {
+    for (const listener of listeners) listener(current());
+  };
+  return {
+    shared: false,
+    watchAccount(listener) {
+      listeners.add(listener);
+      listener(current());
+      return () => listeners.delete(listener);
+    },
+    async signIn() {
+      localStorage.setItem(LOCAL_KEYS.account, LOCAL_ACCOUNT.uid);
+      announce();
+    },
+    async signOut() {
+      localStorage.removeItem(LOCAL_KEYS.account);
+      announce();
+    },
+    async status(account) {
+      return {
+        voted: readList<string>(LOCAL_KEYS.voters).includes(account.uid),
+        admin: readList<string>(LOCAL_KEYS.admins).includes(account.uid),
+      };
+    },
+    async submit(account, colorCount, assignment) {
+      const voters = readList<string>(LOCAL_KEYS.voters);
+      if (voters.includes(account.uid)) {
+        throw new Error("this account has already voted");
+      }
+      const earlier = readList<StoredAnswer>(LOCAL_KEYS.answers);
+      const answer: StoredAnswer = {
+        id: String(earlier.length + 1),
+        colorCount,
+        assignment,
+        day: utcDay(Date.now()),
+      };
+      localStorage.setItem(
+        LOCAL_KEYS.answers,
+        JSON.stringify([...earlier, answer]),
+      );
+      localStorage.setItem(
+        LOCAL_KEYS.voters,
+        JSON.stringify([...voters, account.uid]),
+      );
+    },
+    async answers() {
+      return readList<StoredAnswer>(LOCAL_KEYS.answers);
+    },
+  };
+}
