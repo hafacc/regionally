@@ -117,6 +117,8 @@ function signedOut(): Firestore {
 }
 
 const ASSIGNMENT = STATES_MAP.pieceIds.map((_, index) => index % 2).join("");
+// Every one of seven colors, as an answer must use.
+const SEVEN_COLORS = STATES_MAP.pieceIds.map((_, index) => index % 7).join("");
 const DAY_MILLIS = 864e5;
 
 /** Answer `n`'s record, as the client writes it, with `overrides`. */
@@ -339,14 +341,27 @@ describe("firestore rules", () => {
       { assignment: "01".repeat(24) },
       { assignment: `${"0".repeat(49)}2` },
       { assignment: "x".repeat(50) },
+      { assignment: "0".repeat(50) },
+      { assignment: "1".repeat(50) },
     ]) {
       await assertFails(
         voteBatch(alice, "alice", 1, { records: [record(1, overrides)] }),
       );
     }
+    // Six of seven colors isn't enough.
+    await assertFails(
+      voteBatch(google("seven"), "seven", 1, {
+        records: [
+          record(1, {
+            colorCount: 7,
+            assignment: SEVEN_COLORS.replaceAll("6", "5"),
+          }),
+        ],
+      }),
+    );
     await assertSucceeds(
       voteBatch(google("seven"), "seven", 1, {
-        records: [record(1, { colorCount: 7, assignment: "6".repeat(50) })],
+        records: [record(1, { colorCount: 7, assignment: SEVEN_COLORS })],
       }),
     );
   });

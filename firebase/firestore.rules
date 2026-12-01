@@ -85,16 +85,28 @@ service cloud.firestore {
       ];
     }
 
+    // Whether the digits use every color below `count`, which is at most 7.
+    function usesEveryColor(digits, count) {
+      return digits.matches('.*0.*')
+        && digits.matches('.*1.*')
+        && (count < 3 || digits.matches('.*2.*'))
+        && (count < 4 || digits.matches('.*3.*'))
+        && (count < 5 || digits.matches('.*4.*'))
+        && (count < 6 || digits.matches('.*5.*'))
+        && (count < 7 || digits.matches('.*6.*'));
+    }
+
     // One answer record, as `encodeRecord` in `web/src/lib/backend.ts`
     // writes it: `n:N:assignment:YYYYMMDD`, the answer's number, its number
     // of colors (the caller's dealt number), one color digit per state (each
-    // below N) and its day. Nothing about who gave it.
+    // below N, and each of them used) and its day. Nothing about who gave it.
     function validRecord(record, n) {
       let parts = record.split(':');
       return parts.size() == 4
         && parts[0] == string(n)
         && parts[1] == string(dealtColors())
         && parts[2].matches('[0-' + string(int(parts[1]) - 1) + ']{50}')
+        && usesEveryColor(parts[2], int(parts[1]))
         && validDay(parts[3]);
     }
 
