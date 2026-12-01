@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
+import { GOOGLE_ID_KEY, googleIdDealt } from "./accounts.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
 
 /** The local backend's one account and its keys, as `local-backend.ts`. */
 const LOCAL_UID = "local-user";
-const DEAL_KEY = `regionally:deal:${LOCAL_UID}:states`;
 const DRAFT_KEY = `regionally:draft:${LOCAL_UID}:states`;
 
 function piece(page: Page, index: number) {
@@ -96,15 +96,15 @@ test("sign in, paint, submit once, see results, then admin", async ({
 
   // Thirty other people have answered; this account is dealt 3 colors.
   await page.evaluate(
-    ([answers, dealKey]) => {
+    ([answers, idKey, googleId]) => {
       localStorage.setItem("regionally:local:answers", answers);
       localStorage.setItem(
         "regionally:local:voters",
         JSON.stringify(Array.from({ length: 30 }, (_, index) => `p${index}`)),
       );
-      localStorage.setItem(dealKey, "3");
+      localStorage.setItem(idKey, googleId);
     },
-    [seeded, DEAL_KEY],
+    [seeded, GOOGLE_ID_KEY, googleIdDealt(3)],
   );
   await signIn.click();
   await expect(page).toHaveURL(/\/paint\/$/);

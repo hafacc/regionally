@@ -1,8 +1,8 @@
 import type { Account, Backend, StoredAnswer } from "./backend";
 import { utcDay } from "./backend";
 
-/** The one pretend account this backend signs in. */
-const LOCAL_ACCOUNT: Account = { uid: "local-user", name: "Local tester" };
+/** The one pretend account's uid. */
+const LOCAL_UID = "local-user";
 
 /** Where this backend keeps things in `localStorage`. */
 export const LOCAL_KEYS = {
@@ -12,6 +12,8 @@ export const LOCAL_KEYS = {
   answers: "regionally:local:answers",
   /** Uids that have voted (kept apart from the answers, as in Firestore). */
   voters: "regionally:local:voters",
+  /** The pretend account's Google id, which fixes its number of colors; set by hand or by a test. */
+  googleId: "regionally:local:google-id",
   /** Uids that are admins; set by hand or by a test. */
   admins: "regionally:local:admins",
 } as const;
@@ -35,7 +37,15 @@ export function localBackend(): Backend {
   const listeners = new Set<(account: Account | null) => void>();
   const current = (): Account | null => {
     try {
-      return localStorage.getItem(LOCAL_KEYS.account) ? LOCAL_ACCOUNT : null;
+      if (localStorage.getItem(LOCAL_KEYS.account)) {
+        return {
+          uid: LOCAL_UID,
+          googleId: localStorage.getItem(LOCAL_KEYS.googleId) ?? LOCAL_UID,
+          name: "Local tester",
+        };
+      } else {
+        return null;
+      }
     } catch {
       return null;
     }
@@ -51,7 +61,7 @@ export function localBackend(): Backend {
       return () => listeners.delete(listener);
     },
     async signIn() {
-      localStorage.setItem(LOCAL_KEYS.account, LOCAL_ACCOUNT.uid);
+      localStorage.setItem(LOCAL_KEYS.account, LOCAL_UID);
       announce();
     },
     async signOut() {

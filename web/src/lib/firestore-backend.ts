@@ -46,7 +46,14 @@ export function firestoreBackend(): Backend {
       return onAuthStateChanged(auth(), (user) => {
         listener(
           user
-            ? { uid: user.uid, name: user.displayName ?? user.email ?? "" }
+            ? {
+                uid: user.uid,
+                googleId:
+                  user.providerData.find(
+                    (provider) => provider.providerId === "google.com",
+                  )?.uid ?? "",
+                name: user.displayName ?? user.email ?? "",
+              }
             : null,
         );
       });
@@ -63,13 +70,13 @@ export function firestoreBackend(): Backend {
     async status(account: Account) {
       const user = auth().currentUser;
       const [voted, token] = await Promise.all([
-        hasVoted(db(), account.uid),
+        hasVoted(db(), account.googleId),
         user?.uid === account.uid ? user.getIdTokenResult() : null,
       ]);
       return { voted, admin: token?.claims.admin === true };
     },
     async submit(account: Account, colorCount: number, assignment: string) {
-      await submitVote(db(), account.uid, colorCount, assignment);
+      await submitVote(db(), account.googleId, colorCount, assignment);
     },
     async answers() {
       const snapshot = await getDoc(doc(db(), "meta", "answers"));
@@ -88,7 +95,7 @@ export function firestoreBackend(): Backend {
 const VOTE_ATTEMPTS = 12;
 
 /**
- * Save `uid`'s one answer as the next one in order, with its voter key, in
+ * Save the Google account `googleId`'s one answer as the next one in order, with its voter key, in
  * one transaction; resolves to the answer's id.
  *
  * When someone else's vote takes the number first, the rules turn this one
@@ -98,18 +105,18 @@ const VOTE_ATTEMPTS = 12;
  */
 export async function submitVote(
   database: Firestore,
-  uid: string,
+  googleId: string,
   colorCount: number,
   assignment: string,
 ): Promise<string> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await voteOnce(database, uid, colorCount, assignment);
+      return await voteOnce(database, googleId, colorCount, assignment);
     } catch (error) {
       if (
         errorCode(error) !== "permission-denied" ||
         attempt >= VOTE_ATTEMPTS ||
-        (await hasVoted(database, uid))
+        (await hasVoted(database, googleId))
       ) {
         throw error;
       }
@@ -122,11 +129,11 @@ export async function submitVote(
 
 async function voteOnce(
   database: Firestore,
-  uid: string,
+  googleId: string,
   colorCount: number,
   assignment: string,
 ): Promise<string> {
-  const key = await voterKey(uid);
+  const key = await voterKey(googleId);
   const countRef = doc(database, "meta", "count");
   return runTransaction(database, async (transaction) => {
     const current = await transaction.get(countRef);
@@ -156,9 +163,12 @@ async function voteOnce(
  * Whether an account has voted: the rules let it read `voters/{its key}`
  * (which never exists) only if its key is in `meta/voted`.
  */
-async function hasVoted(database: Firestore, uid: string): Promise<boolean> {
+async function hasVoted(
+  database: Firestore,
+  googleId: string,
+): Promise<boolean> {
   try {
-    await getDoc(doc(database, "voters", await voterKey(uid)));
+    await getDoc(doc(database, "voters", await voterKey(googleId)));
     return true;
   } catch (error) {
     if (errorCode(error) === "permission-denied") {

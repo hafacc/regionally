@@ -1,7 +1,15 @@
+import { MAX_COLORS, MIN_COLORS } from "./maps";
+
 /** Someone signed in. */
 export interface Account {
   /** Firebase Auth uid. */
   uid: string;
+  /**
+   * Google's own id for the account, which outlives the Firebase account:
+   * deleting that and signing in again gives a new uid but the same one.
+   * Fixes the account's number of colors and marks its vote.
+   */
+  googleId: string;
   /** Name to greet them by. */
   name: string;
 }
@@ -49,21 +57,45 @@ export interface Backend {
 }
 
 /**
- * Appended to a uid before hashing it into the uid's voter key. The rules
+ * Appended to a Google id before hashing it into its voter key. The rules
  * hash the same text; changing it forgets who has voted.
  */
 export const VOTER_KEY_SUFFIX = ":regionally-voter";
 
 /**
- * The key marking an account as voted in `meta/voted`: SHA-256 of its uid
- * and `VOTER_KEY_SUFFIX`, in upper-case hex, as the rules' `toHexString`
- * writes it. Anyone holding a list of uids can recompute these, but they
- * show only who voted, never which answer is whose.
+ * The key marking an account as voted in `meta/voted`: SHA-256 of its
+ * Google id and `VOTER_KEY_SUFFIX`, in upper-case hex, as the rules'
+ * `toHexString` writes it. Anyone holding a list of Google ids can
+ * recompute these, but they show only who voted, never which answer is
+ * whose.
  */
-export async function voterKey(uid: string): Promise<string> {
+export async function voterKey(googleId: string): Promise<string> {
+  return sha256Hex(googleId + VOTER_KEY_SUFFIX);
+}
+
+/**
+ * Appended to a Google id before hashing it into its number of colors. The
+ * rules hash the same text; changing it deals everyone again.
+ */
+export const COLOR_COUNT_SUFFIX = ":regionally-colors";
+
+/**
+ * The number of colors an account is dealt, from `MIN_COLORS` to
+ * `MAX_COLORS`: the first four hex digits of SHA-256 of its Google id and
+ * `COLOR_COUNT_SUFFIX`, modulo the number of choices. Fixed per Google
+ * account, so nobody can deal again; the rules check it the same way.
+ */
+export async function colorCountFor(googleId: string): Promise<number> {
+  const digest = await sha256Hex(googleId + COLOR_COUNT_SUFFIX);
+  const choices = MAX_COLORS - MIN_COLORS + 1;
+  return MIN_COLORS + (Number.parseInt(digest.slice(0, 4), 16) % choices);
+}
+
+/** SHA-256 of `text`, in upper-case hex as the rules' `toHexString` writes it. */
+async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(uid + VOTER_KEY_SUFFIX),
+    new TextEncoder().encode(text),
   );
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),

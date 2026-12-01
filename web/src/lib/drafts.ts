@@ -1,58 +1,24 @@
-import { MAX_COLORS, type MapInfo, MIN_COLORS, randomColorCount } from "./maps";
+import { colorCountFor } from "./backend";
+import type { MapInfo } from "./maps";
 import { UNPAINTED } from "./palette";
-
-function dealKey(uid: string, map: MapInfo): string {
-  return `regionally:deal:${uid}:${map.id}`;
-}
 
 function draftKey(uid: string, map: MapInfo): string {
   return `regionally:draft:${uid}:${map.id}`;
 }
 
 /**
- * Whether each person is dealt a random number of colors; when off, everyone
- * gets `DEFAULT_COLOR_COUNT`.
+ * Whether each person is dealt their own number of colors, fixed by their
+ * Google account; when off, everyone gets `DEFAULT_COLOR_COUNT`. The rules check the
+ * dealt number, so turning this off needs their `validRecord` changed too.
  */
 export const DEAL_RANDOM_COLORS = true;
 
 /** The number of colors everyone gets when `DEAL_RANDOM_COLORS` is off. */
 export const DEFAULT_COLOR_COUNT = 4;
 
-function firstColorCount(): number {
-  return DEAL_RANDOM_COLORS ? randomColorCount() : DEFAULT_COLOR_COUNT;
-}
-
-/**
- * The number of colors this person was dealt for a map on this device,
- * dealing one the first time. Kept apart from the draft, so clearing the
- * draft doesn't deal again.
- */
-export function dealtColors(uid: string, map: MapInfo): number {
-  try {
-    const stored = Number(localStorage.getItem(dealKey(uid, map)));
-    if (
-      Number.isInteger(stored) &&
-      stored >= MIN_COLORS &&
-      stored <= MAX_COLORS
-    ) {
-      return stored;
-    } else {
-      const dealt = firstColorCount();
-      localStorage.setItem(dealKey(uid, map), String(dealt));
-      return dealt;
-    }
-  } catch {
-    return firstColorCount();
-  }
-}
-
-/** Forget a map's dealt number of colors, so the next draft gets a new one. */
-export function forgetDeal(uid: string, map: MapInfo): void {
-  try {
-    localStorage.removeItem(dealKey(uid, map));
-  } catch {
-    // Nothing kept, nothing to forget.
-  }
+/** The number of colors the Google account `googleId` is dealt. */
+export async function dealtColors(googleId: string): Promise<number> {
+  return DEAL_RANDOM_COLORS ? colorCountFor(googleId) : DEFAULT_COLOR_COUNT;
 }
 
 /**

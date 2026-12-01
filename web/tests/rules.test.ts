@@ -25,6 +25,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import {
+  colorCountFor,
   decodeRecord,
   encodeRecord,
   utcDay,
@@ -40,11 +41,63 @@ const describe = emulated ? bunDescribe : bunDescribe.skip;
 
 let testEnv: RulesTestEnvironment;
 
-/** A client signed in with Google, an admin if `admin`. */
-function google(uid: string, admin = false): Firestore {
+/** The test accounts, each with the number of colors its Google id is dealt. */
+const ACCOUNTS: Record<string, number> = {
+  alice: 2,
+  bob: 2,
+  carol: 2,
+  dan: 2,
+  erin: 2,
+  person0: 2,
+  person1: 2,
+  person2: 2,
+  late: 2,
+  admin: 2,
+  seven: 7,
+};
+
+/** Each test account's Google id, found in `beforeAll` to deal its number. */
+const googleIds = new Map<string, string>();
+
+/** A Google id for `name` that is dealt `count` colors. */
+async function googleIdDealt(name: string, count: number): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    const googleId = `${name}-${attempt}`;
+    if ((await colorCountFor(googleId)) === count) return googleId;
+  }
+}
+
+/** The Google id of the test account `name`, or `name` for one not listed. */
+function googleId(name: string): string {
+  return googleIds.get(name) ?? name;
+}
+
+/** The voter key of the test account `name`. */
+function keyOf(name: string): Promise<string> {
+  return voterKey(googleId(name));
+}
+
+/** `submitVote` as the test account `name`. */
+function vote(
+  database: Firestore,
+  name: string,
+  colorCount: number,
+  assignment: string,
+): Promise<string> {
+  return submitVote(database, googleId(name), colorCount, assignment);
+}
+
+/**
+ * A client signed in with Google as the test account `name`, an admin if
+ * `admin`. Its Firebase uid is `name` unless `firebaseUid` gives another.
+ */
+function google(name: string, admin = false, firebaseUid = name): Firestore {
   return testEnv
-    .authenticatedContext(uid, {
-      firebase: { sign_in_provider: "google.com" },
+    .authenticatedContext(firebaseUid, {
+      firebase: {
+        sign_in_provider: "google.com",
+        identities: { "google.com": [googleId(name)] },
+      },
       ...(admin ? { admin: true } : {}),
     } as never)
     .firestore() as unknown as Firestore;
@@ -97,7 +150,7 @@ async function voteBatch(
     { merge: true },
   );
   batch.set(doc(database, "meta", "count"), { count: options.count ?? n });
-  const keys = options.keys ?? [await voterKey(uid)];
+  const keys = options.keys ?? [await keyOf(uid)];
   batch.set(
     doc(database, "meta", "voted"),
     { voters: Object.fromEntries(keys.map((key) => [key, true])) },
@@ -107,7 +160,7 @@ async function voteBatch(
 }
 
 async function votedCheck(database: Firestore, uid: string) {
-  return getDoc(doc(database, "voters", await voterKey(uid)));
+  return getDoc(doc(database, "voters", await keyOf(uid)));
 }
 
 /** Every stored record, past the rules. */
@@ -123,8 +176,12 @@ async function storedRecords(): Promise<string[]> {
 }
 
 describe("firestore rules", () => {
+  // The emulator is slow to answer at first.
   beforeAll(async () => {
     setLogLevel("silent");
+    for (const [uid, count] of Object.entries(ACCOUNTS)) {
+      googleIds.set(uid, await googleIdDealt(uid, count));
+    }
     testEnv = await initializeTestEnvironment({
       projectId: "demo-regionally-rules",
       firestore: {
@@ -134,7 +191,7 @@ describe("firestore rules", () => {
         ),
       },
     });
-  });
+  }, 30_000);
 
   afterAll(async () => {
     await testEnv?.cleanup();
@@ -142,7 +199,7 @@ describe("firestore rules", () => {
 
   beforeEach(async () => {
     await testEnv.clearFirestore();
-  });
+  }, 30_000);
 
   it("hashes the voter key the way the client does", {
     timeout: 30_000,
@@ -156,7 +213,7 @@ describe("firestore rules", () => {
   it("numbers answers in order when people submit at once", async () => {
     const uids = ["alice", "bob", "carol", "dan", "erin"];
     const ids = await Promise.all(
-      uids.map((uid) => submitVote(google(uid), uid, 2, ASSIGNMENT)),
+      uids.map((uid) => vote(google(uid), uid, 2, ASSIGNMENT)),
     );
     expect(ids.sort()).toEqual(["1", "2", "3", "4", "5"]);
     const records = await storedRecords();
@@ -165,13 +222,21 @@ describe("firestore rules", () => {
 
   it("lets an account vote once", async () => {
     const alice = google("alice");
-    await assertSucceeds(submitVote(alice, "alice", 2, ASSIGNMENT));
-    await assertFails(submitVote(alice, "alice", 2, ASSIGNMENT));
+    await assertSucceeds(vote(alice, "alice", 2, ASSIGNMENT));
+    await assertFails(vote(alice, "alice", 2, ASSIGNMENT));
     await assertFails(voteBatch(alice, "alice", 2));
     await assertFails(
       updateDoc(doc(alice, "meta", "answers"), { records: [] }),
     );
     await assertFails(deleteDoc(doc(alice, "meta", "answers")));
+    expect(await storedRecords()).toHaveLength(1);
+  });
+
+  it("lets a Google account vote once, even with a new Firebase account", async () => {
+    await assertSucceeds(vote(google("alice"), "alice", 2, ASSIGNMENT));
+    const again = google("alice", false, "alice-new-firebase-account");
+    await assertFails(vote(again, "alice", 2, ASSIGNMENT));
+    await assertFails(voteBatch(again, "alice", 2));
     expect(await storedRecords()).toHaveLength(1);
   });
 
@@ -186,13 +251,13 @@ describe("firestore rules", () => {
     await assertFails(
       voteBatch(alice, "alice", 2, {
         records: [record(1), record(2)],
-        keys: [await voterKey("alice"), await voterKey("ghost")],
+        keys: [await keyOf("alice"), await keyOf("ghost")],
       }),
     );
   });
 
   it("refuses an append that doesn't match the count", async () => {
-    await assertSucceeds(submitVote(google("bob"), "bob", 2, ASSIGNMENT));
+    await assertSucceeds(vote(google("bob"), "bob", 2, ASSIGNMENT));
     const alice = google("alice");
     await assertFails(voteBatch(alice, "alice", 2, { records: [record(3)] }));
     await assertFails(voteBatch(alice, "alice", 2, { records: [record(1)] }));
@@ -206,7 +271,7 @@ describe("firestore rules", () => {
     rewritten.set(doc(alice, "meta", "count"), { count: 2 });
     rewritten.set(
       doc(alice, "meta", "voted"),
-      { voters: { [await voterKey("alice")]: true } },
+      { voters: { [await keyOf("alice")]: true } },
       { merge: true },
     );
     await assertFails(rewritten.commit());
@@ -221,7 +286,7 @@ describe("firestore rules", () => {
     await assertFails(setDoc(doc(alice, "meta", "count"), { count: 1 }));
     await assertFails(
       setDoc(doc(alice, "meta", "voted"), {
-        voters: { [await voterKey("alice")]: true },
+        voters: { [await keyOf("alice")]: true },
       }),
     );
   });
@@ -251,7 +316,7 @@ describe("firestore rules", () => {
   });
 
   it("stores nothing about who answered", async () => {
-    const key = await voterKey("alice");
+    const key = await keyOf("alice");
     const alice = google("alice");
     for (const bad of [
       `${record(1)}:alice`,
@@ -260,7 +325,7 @@ describe("firestore rules", () => {
     ]) {
       await assertFails(voteBatch(alice, "alice", 1, { records: [bad] }));
     }
-    await assertSucceeds(submitVote(alice, "alice", 2, ASSIGNMENT));
+    await assertSucceeds(vote(alice, "alice", 2, ASSIGNMENT));
     const text = JSON.stringify(await storedRecords());
     expect(text).not.toContain("alice");
     expect(text).not.toContain(key);
@@ -280,42 +345,53 @@ describe("firestore rules", () => {
       );
     }
     await assertSucceeds(
-      voteBatch(alice, "alice", 1, {
+      voteBatch(google("seven"), "seven", 1, {
         records: [record(1, { colorCount: 7, assignment: "6".repeat(50) })],
       }),
     );
   });
 
+  it("takes only the number of colors the Google id was dealt", async () => {
+    const alice = google("alice");
+    for (const colorCount of [3, 7]) {
+      await assertFails(
+        voteBatch(alice, "alice", 1, { records: [record(1, { colorCount })] }),
+      );
+    }
+    await assertFails(voteBatch(google("seven"), "seven", 1));
+    await assertSucceeds(vote(alice, "alice", 2, ASSIGNMENT));
+  });
+
   it("tells each person only whether they voted", async () => {
-    await assertSucceeds(submitVote(google("bob"), "bob", 2, ASSIGNMENT));
+    await assertSucceeds(vote(google("bob"), "bob", 2, ASSIGNMENT));
     const alice = google("alice");
     await assertFails(votedCheck(alice, "alice"));
     await assertFails(votedCheck(alice, "bob"));
-    await assertSucceeds(submitVote(alice, "alice", 2, ASSIGNMENT));
+    await assertSucceeds(vote(alice, "alice", 2, ASSIGNMENT));
     await assertSucceeds(votedCheck(alice, "alice"));
     await assertFails(votedCheck(alice, "bob"));
   });
 
   it("shows answers only after voting", async () => {
-    await assertSucceeds(submitVote(google("bob"), "bob", 2, ASSIGNMENT));
+    await assertSucceeds(vote(google("bob"), "bob", 2, ASSIGNMENT));
     const alice = google("alice");
     await assertFails(getDoc(doc(alice, "meta", "answers")));
     await assertFails(getDoc(doc(signedOut(), "meta", "answers")));
-    await assertSucceeds(submitVote(alice, "alice", 2, ASSIGNMENT));
+    await assertSucceeds(vote(alice, "alice", 2, ASSIGNMENT));
     const all = await assertSucceeds(getDoc(doc(alice, "meta", "answers")));
     expect(all.data()?.records).toHaveLength(2);
   });
 
   it("lets no client read the voter list, admins included", async () => {
     const alice = google("alice");
-    await assertSucceeds(submitVote(alice, "alice", 2, ASSIGNMENT));
+    await assertSucceeds(vote(alice, "alice", 2, ASSIGNMENT));
     await assertFails(getDoc(doc(alice, "meta", "voted")));
     await assertFails(getDoc(doc(signedOut(), "meta", "voted")));
     await assertFails(getDoc(doc(google("admin", true), "meta", "voted")));
   });
 
   it("lets an admin read every answer without voting", async () => {
-    await assertSucceeds(submitVote(google("bob"), "bob", 2, ASSIGNMENT));
+    await assertSucceeds(vote(google("bob"), "bob", 2, ASSIGNMENT));
     const admin = google("admin", true);
     await assertSucceeds(getDoc(doc(admin, "meta", "answers")));
     await assertFails(getDoc(doc(google("carol"), "meta", "answers")));

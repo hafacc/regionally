@@ -6,7 +6,6 @@
   import {
     dealtColors,
     deleteDraft,
-    forgetDeal,
     readDraft,
     writeDraft,
   } from "#lib/drafts.ts";
@@ -32,6 +31,8 @@
   let submitDialog: HTMLDialogElement | undefined = $state();
   // The uid whose draft is loaded, so a new sign-in loads its own.
   let loadedFor = $state<string | null>(null);
+  // The uid whose number of colors is being worked out, so it's asked once.
+  let loadingFor: string | null = null;
 
   $effect(() => {
     loadAtlas()
@@ -49,12 +50,16 @@
     if (!session.ready) return;
     if (stageHome() !== "/paint/") {
       goto(`${BASE_PATH}${stageHome()}`, { replaceState: true });
-    } else if (session.account && loadedFor !== session.account.uid) {
-      const uid = session.account.uid;
-      colorCount = dealtColors(uid, map);
-      colors =
-        readDraft(uid, map, colorCount) ?? map.pieceIds.map(() => UNPAINTED);
-      loadedFor = uid;
+    } else if (session.account && loadingFor !== session.account.uid) {
+      const { uid, googleId } = session.account;
+      loadingFor = uid;
+      dealtColors(googleId).then((dealt) => {
+        if (loadingFor !== uid) return;
+        colorCount = dealt;
+        colors =
+          readDraft(uid, map, dealt) ?? map.pieceIds.map(() => UNPAINTED);
+        loadedFor = uid;
+      });
     }
   });
 
@@ -90,7 +95,6 @@
     try {
       await backend.submit(account, colorCount, encodeAssignment(colors));
       deleteDraft(account.uid, map);
-      forgetDeal(account.uid, map);
       session.voted = true;
       confirming = false;
       await goto(`${BASE_PATH}/results/`);
