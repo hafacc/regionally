@@ -34,12 +34,23 @@
   } = $props();
 
   const map = STATES_MAP;
-  const groupChoices = Array.from(
-    { length: MAX_COLORS - MIN_COLORS + 1 },
-    (_, index) => [MIN_COLORS + index, String(MIN_COLORS + index)] as const,
+  // Only numbers of regions someone has painted: past the most colors any
+  // answer used, a result would be the method's guess, not anyone's view.
+  const mostColors = $derived(
+    Math.min(
+      MAX_COLORS,
+      Math.max(0, ...answers.map(({ assignment }) => new Set(assignment).size)),
+    ),
+  );
+  const groupChoices = $derived(
+    Array.from(
+      { length: Math.max(0, mostColors - MIN_COLORS + 1) },
+      (_, index) => [MIN_COLORS + index, String(MIN_COLORS + index)] as const,
+    ),
   );
 
-  // undefined: not worked out yet; null: no answers yet. While a new choice
+  // undefined: not worked out yet; null: no answers with two or more colors
+  // yet. While a new choice
   // is worked out, the last result stays up, dimmed.
   let result = $state.raw<ComputedResult | null | undefined>(undefined);
   let working = $state(true);
@@ -50,6 +61,10 @@
   let selected = $state(0);
   let shownCard: HTMLElement | undefined = $state();
   let failure = $state("");
+
+  $effect(() => {
+    if (groupCount > mostColors) groupCount = Math.max(MIN_COLORS, mostColors);
+  });
 
   // Everything is worked out in the analysis worker, which keeps what it
   // has built between requests; only the latest request's answer is shown.
@@ -64,6 +79,12 @@
     let live = true;
     working = true;
     failure = "";
+    if (groupChoices.length === 0) {
+      result = null;
+      working = false;
+      onready?.();
+      return;
+    }
     compute(request)
       .then((computed) => {
         if (live) {
@@ -99,7 +120,9 @@
 </script>
 
 <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-  <Segmented label="Regions" choices={groupChoices} bind:value={groupCount} />
+  {#if groupChoices.length > 0}
+    <Segmented label="Regions" choices={groupChoices} bind:value={groupCount} />
+  {/if}
   {#if admin}
     <Segmented
       label="Method"
@@ -131,7 +154,7 @@
 >
   {#if result === null}
     <Card data-testid="no-answers">
-      <p class="text-muted">No answers yet.</p>
+      <p class="text-muted">No answers with two or more colors yet.</p>
     </Card>
   {:else if result === undefined}
     <!-- Blank until drawn: the splash covers it on a full page load. -->

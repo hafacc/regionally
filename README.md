@@ -4,9 +4,9 @@ Paint the 50 states into regions the way you see them, and see where people agre
 
 Sign in with Google and you're dealt a number of colors, 2 to 7, fixed by your Google account so it can't be dealt
 again. Paint every state and submit, once: each Google account gets one answer, and it's final. Then you see the
-results, and every later visit goes straight to them: for each number of groups, the ways to divide the states that
-sit closest to all the answers, best first. Pick one to see it on the big map. Results are only shown to people who
-have answered, so they can't sway an answer.
+results, and every later visit goes straight to them: for each number of groups up to the most colors any answer used,
+the ways to divide the states that sit closest to all the answers, best first. Pick one to see it on the big map.
+Results are only shown to people who have answered, so they can't sway an answer.
 
 Admins also see every answer (as a small map with its number of colors and day) and can switch the results to the
 fast method and weight groups by land area or population.
@@ -157,8 +157,8 @@ of the answer's groups. Why this loss:
 **Searching.** Each state gets a position from the summary (a spectral embedding: the top eigenvectors of the
 centered summary), so states people group together sit close. Starts are read off the positions by weighted k-means;
 from ways found, large jumps swap two groups inside a ball of states near a random state (from one state to half the
-map), and every start or jump is polished by single-state moves. Groupings that differ in at most 1% of the states (2
-at least) are one way, kept at its lowest loss. The exact search also starts from the fast method's ways.
+map), and every start or jump is polished by single-state moves. Each grouping found is kept once, so groupings that
+differ in a single state are listed apart. The exact search also starts from the fast method's ways.
 
 **In the browser.** Results are worked out on the results page, in a Web Worker, from every answer. The worker
 works out only what the page asks for (one method, weighting and k at a time) and keeps it, so switching back is
