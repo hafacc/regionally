@@ -223,7 +223,7 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
     ],
   ]);
   await page.screenshot({ path: `${SCREENSHOTS}/painting-phone.png` });
-  await page.getByRole("button", { name: "Show unpainted" }).click();
+  await page.getByRole("button", { name: "Submit" }).tap();
   await expect(page.locator("path.flash-unpainted").first()).toBeAttached();
   await page.waitForTimeout(250);
   await page.screenshot({ path: `${SCREENSHOTS}/painting-flash-phone.png` });
@@ -236,9 +236,24 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
     );
   }, DRAFT_KEY);
   await page.reload();
-  await expect(page.getByTestId("painted")).toHaveText(
-    "50 of 50 states painted",
+  await expect(page.getByTestId("painted")).toHaveText("50/50");
+
+  // Every state painted but two colors unused: Submit asks for those.
+  await page.getByRole("button", { name: "Submit" }).tap();
+  await expect(page.getByTestId("missing")).toHaveText(
+    "Use 2 more colors to submit.",
   );
+  await page.evaluate((draftKey) => {
+    localStorage.setItem(
+      draftKey,
+      "0".repeat(10) +
+        "1".repeat(10) +
+        "2".repeat(10) +
+        "3".repeat(10) +
+        "4".repeat(10),
+    );
+  }, DRAFT_KEY);
+  await page.reload();
   const dialog = page.getByRole("dialog", { name: "Submit for good?" });
   await page.getByRole("button", { name: "Submit" }).tap();
   await expect(dialog).toBeVisible();
@@ -247,7 +262,6 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
     const button = await dialog.getByRole("button", { name }).boundingBox();
     expect(button?.height ?? 0).toBeGreaterThanOrEqual(40);
   }
-  await expect(dialog).toContainText("You didn't use 2 colors");
   await page.screenshot({ path: `${SCREENSHOTS}/submit-dialog-phone.png` });
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -255,13 +269,13 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
   await dialog.getByRole("button", { name: "Submit for good" }).tap();
 
   await expect(page.getByTestId("answer-count")).toHaveText("From 13 answers");
-  // Every answer used at most 3 colors, so 4 or more regions aren't offered.
+  // No answer used more than 5 colors, so 6 or more regions aren't offered.
   const regions = page.getByRole("group", { name: "Regions" });
   await expect(
-    regions.getByRole("button", { name: "3", exact: true }),
+    regions.getByRole("button", { name: "4", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
-    regions.getByRole("button", { name: "4", exact: true }),
+    regions.getByRole("button", { name: "6", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByTestId("ways").getByRole("button").first(),
@@ -282,9 +296,7 @@ test("a draft using more colors than were dealt is dropped", async ({
     [GOOGLE_ID_KEY, googleIdDealt(2), DRAFT_KEY],
   );
   await page.getByRole("button", { name: "Sign in with Google" }).click();
-  await expect(page.getByTestId("painted")).toHaveText(
-    "0 of 50 states painted",
-  );
+  await expect(page.getByTestId("painted")).toHaveText("0/50");
   const colors = await page
     .getByRole("toolbar", { name: "Colors" })
     .getByRole("button")

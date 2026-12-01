@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { type Atlas, loadAtlas } from "#lib/atlas.ts";
+  import { tick } from "svelte";
+  import { type Atlas, loadAtlas, shapesFor } from "#lib/atlas.ts";
   import Button from "#lib/components/button.svelte";
   import Painter from "#lib/components/painter.svelte";
   import {
@@ -29,6 +30,9 @@
   let submitting = $state(false);
   let failure = $state("");
   let submitDialog: HTMLDialogElement | undefined = $state();
+  let painter: ReturnType<typeof Painter> | undefined = $state();
+  // Set when Submit is pressed with states unpainted; cleared once all are.
+  let missingNote = $state("");
   // The uid whose draft is loaded, so a new sign-in loads its own.
   let loadedFor = $state<string | null>(null);
   // The uid whose number of colors is being worked out, so it's asked once.
@@ -77,15 +81,50 @@
   const painted = $derived(
     colors.filter((color) => color !== UNPAINTED).length,
   );
-  const complete = $derived(colors.length > 0 && painted === colors.length);
   const unusedColors = $derived(
     Array.from({ length: colorCount }, (_, color) => color).filter(
       (color) => !colors.includes(color),
     ).length,
   );
+  const complete = $derived(
+    colors.length > 0 && painted === colors.length && unusedColors === 0,
+  );
+
+  /** Open the confirmation, or blink and say what's still missing. */
+  async function pressSubmit(): Promise<void> {
+    if (complete) {
+      confirming = true;
+    } else if (atlas) {
+      painter?.showMissing();
+      const list = new Intl.ListFormat("en-US");
+      const shapes = shapesFor(map, atlas);
+      const missing = colors.flatMap((color, index) =>
+        color === UNPAINTED ? [shapes[index].name] : [],
+      );
+      const steps = [
+        ...(missing.length > 3
+          ? [`paint ${missing.length} more states`]
+          : missing.length > 0
+            ? [`paint ${list.format(missing)}`]
+            : []),
+        ...(unusedColors === 1
+          ? ["use 1 more color"]
+          : unusedColors > 1
+            ? [`use ${unusedColors} more colors`]
+            : []),
+      ];
+      const sentence = steps.join(" and ");
+      // Emptied first, so pressing again announces it again.
+      missingNote = "";
+      await tick();
+      missingNote = `${sentence[0].toUpperCase()}${sentence.slice(1)} to submit.`;
+    }
+  }
 
   function changed(): void {
     if (loadedFor) writeDraft(loadedFor, map, colors);
+    // Its counts would go stale; the next press of Submit says it afresh.
+    missingNote = "";
   }
 
   async function submit(): Promise<void> {
@@ -123,9 +162,10 @@
       Paint the states into {colorCount} regions
     </h1>
     <p class="col-start-1 hidden max-w-2xl text-sm text-muted sm:block">
-      Pick a color, then tap or drag over states. Paint every state. Regions
-      don't have to touch, and you don't have to use every color. You can submit
-      once.
+      Pick a color, then tap or drag over states. Paint every state, and use
+      every color. Colors are only labels: what counts is which states share
+      one, not which color they get. Regions don't have to touch. You can change
+      anything until you submit. After that, it's final.
     </p>
     <details class="col-start-1 self-start text-sm text-muted sm:hidden">
       <summary class="cursor-pointer py-2 font-semibold text-accent">
@@ -133,16 +173,21 @@
       </summary>
       <p>
         Pick a color, then tap or drag over states. Pinch or use Move to get
-        around. Paint every state. Regions don't have to touch, and you don't
-        have to use every color. You can submit once.
+        around. Paint every state, and use every color. Colors are only labels:
+        what counts is which states share one, not which color they get. Regions
+        don't have to touch. You can change anything until you submit. After
+        that, it's final.
       </p>
     </details>
     <Button
       class="col-start-2 row-start-2 self-start max-sm:h-10 max-sm:px-4 sm:row-span-2 sm:row-start-1 sm:self-center"
-      disabled={!complete || submitting}
-      onclick={() => (confirming = true)}
+      disabled={submitting}
+      onclick={pressSubmit}
     >
       Submit
+      <span class="font-normal tabular-nums opacity-80" data-testid="painted"
+        >{painted}/{colors.length}</span
+      >
     </Button>
   </section>
 
@@ -150,7 +195,15 @@
     <p class="text-sm text-danger" role="alert">{failure}</p>
   {/if}
 
-  <Painter {map} {atlas} {colorCount} bind:colors onchange={changed} />
+  <Painter
+    bind:this={painter}
+    {map}
+    {atlas}
+    {colorCount}
+    bind:colors
+    onchange={changed}
+    notice={missingNote}
+  />
 
   <!-- Escape and Keep painting both close it without submitting. -->
   <dialog
@@ -164,12 +217,6 @@
       <h2 id="submit-title" class="text-lg font-bold">Submit for good?</h2>
       <p id="submit-text" class="text-sm text-muted">
         You get one answer, and you can't change it later.
-        {#if unusedColors > 0}
-          {unusedColors === 1
-            ? "You didn't use one color."
-            : `You didn't use ${unusedColors} colors.`}
-          That's fine.
-        {/if}
       </p>
       <div class="mt-3 flex flex-wrap justify-end gap-1">
         <Button
