@@ -18,26 +18,18 @@ export interface SearchSettings {
   jumps: number;
   /** Greedy sweeps allowed when polishing a grouping. */
   polishSweeps: number;
-  /** Groupings that differ in at most this many pieces are one way. */
-  mergePieces: number;
   /** Most ways kept, lowest loss first. */
   maxWays: number;
 }
 
-/** Search settings sized for a map of `pieceCount` pieces. */
-export function defaultSearchSettings(pieceCount: number): SearchSettings {
+/** The usual search settings. */
+export function defaultSearchSettings(): SearchSettings {
   return {
     restarts: 12,
     jumps: 36,
     polishSweeps: 30,
-    mergePieces: mergeThreshold(pieceCount),
     maxWays: 40,
   };
-}
-
-/** Pieces two groupings may differ in and still be one way: 1%, at least 2. */
-export function mergeThreshold(pieceCount: number): number {
-  return Math.max(2, Math.ceil(pieceCount / 100));
 }
 
 /** Move pieces one at a time to whichever group lowers the loss most. */
@@ -289,9 +281,8 @@ export function alignTo(
  * Find the ways to divide the map into `scorer.groupCount` groups: polish
  * starts read off the positions (and any `extraStarts`), then from ways
  * already found try large jumps (`ballSwap`, which at its smallest moves a
- * single piece) and polish where they land. Groupings within
- * `mergePieces` of each other are one way, kept at its lowest loss. Lowest
- * loss first.
+ * single piece) and polish where they land. Each grouping is kept once,
+ * however its groups are named. Lowest loss first.
  */
 export function searchWays(
   scorer: Scorer,
@@ -308,17 +299,10 @@ export function searchWays(
     descend(scorer, random, settings.polishSweeps);
     const loss = scorer.score();
     const labels = scorer.labels.slice();
-    const same = ways.find(
-      (way) =>
-        groupingDistance(way.labels, labels, groupCount) <=
-        settings.mergePieces,
+    const seen = ways.some(
+      (way) => groupingDistance(way.labels, labels, groupCount) === 0,
     );
-    if (!same) {
-      ways.push({ labels, loss });
-    } else if (loss < same.loss - 1e-12) {
-      same.labels = labels;
-      same.loss = loss;
-    }
+    if (!seen) ways.push({ labels, loss });
   };
   for (const start of extraStarts) consider(start);
   for (let restart = 0; restart < settings.restarts; restart++) {

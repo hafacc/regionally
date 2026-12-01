@@ -164,8 +164,7 @@ at least) are one way, kept at its lowest loss. The exact search also starts fro
 works out only what the page asks for (one method, weighting and k at a time) and keeps it, so switching back is
 instant. The exact method also runs the fast one first, since it starts from its ways.
 
-**Listing.** Each method lists up to 10 of the ways it found, lowest loss first, skipping any that differ from a better
-one listed in fewer than 3% of the states (2 at least), so each listed way draws a clearly different line.
+**Listing.** Each method lists the 10 ways it found with the lowest loss, best first.
 
 ## Data
 

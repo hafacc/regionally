@@ -12,7 +12,6 @@ import {
 import {
   alignTo,
   defaultSearchSettings,
-  groupingDistance,
   type SearchSettings,
   searchWays,
   type Way,
@@ -25,8 +24,8 @@ export type Method = "exact" | "cheap";
 /** One method's results for one k. */
 export interface MethodResult {
   /**
-   * The clearly different ways found, lowest loss first, at most
-   * `MAX_LISTED_WAYS`, groups renamed to match the first.
+   * The ways found, lowest loss first, at most `MAX_LISTED_WAYS`, groups
+   * renamed to match the first.
    */
   ways: Way[];
 }
@@ -120,38 +119,21 @@ function deduplicated(sample: readonly Int8Array[]): ProblemAnswer[] {
 }
 
 /**
- * Pieces two listed ways differ in at least: 3% of the map, at least 2. Ways
- * closer than that read as the same line drawn a little differently.
- */
-export function distinctPieces(pieceCount: number): number {
-  return Math.max(2, Math.ceil(pieceCount * 0.03));
-}
-
-/**
- * The ways to list: lowest loss first, each one at least `distinctPieces`
- * from every better one listed, at most `MAX_LISTED_WAYS`, groups renamed to
- * match the best.
+ * The ways to list: the first `MAX_LISTED_WAYS`, lowest loss first, groups
+ * renamed to match the best.
  */
 function finish(ways: readonly Way[], groupCount: number): MethodResult {
-  const apart = distinctPieces(ways[0]?.labels.length ?? 0);
-  const listed: Way[] = [];
-  for (const way of ways) {
-    if (listed.length >= MAX_LISTED_WAYS) break;
-    const near = listed.some(
-      (kept) => groupingDistance(kept.labels, way.labels, groupCount) < apart,
-    );
-    if (!near) {
-      listed.push(
-        listed.length === 0
-          ? way
-          : {
-              labels: alignTo(way.labels, listed[0].labels, groupCount),
-              loss: way.loss,
-            },
-      );
-    }
-  }
-  return { ways: listed };
+  const listed = ways.slice(0, MAX_LISTED_WAYS);
+  return {
+    ways: listed.map((way, index) =>
+      index === 0
+        ? way
+        : {
+            labels: alignTo(way.labels, listed[0].labels, groupCount),
+            loss: way.loss,
+          },
+    ),
+  };
 }
 
 /** Positions for one weighting, from its summary. */
@@ -199,7 +181,7 @@ export class Weighting {
     this.matrix = built.matrix;
     this.pieceShares = built.pieceShares;
     this.positions = built.positions;
-    this.settings = { ...defaultSearchSettings(weights.length), ...settings };
+    this.settings = { ...defaultSearchSettings(), ...settings };
   }
 
   /** The sample indexed for the exact scorer. */
