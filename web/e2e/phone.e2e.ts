@@ -255,6 +255,14 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
   await dialog.getByRole("button", { name: "Submit for good" }).tap();
 
   await expect(page.getByTestId("answer-count")).toHaveText("From 13 answers");
+  // Every answer used at most 3 colors, so 4 or more regions aren't offered.
+  const regions = page.getByRole("group", { name: "Regions" });
+  await expect(
+    regions.getByRole("button", { name: "3", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    regions.getByRole("button", { name: "4", exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByTestId("ways").getByRole("button").first(),
   ).toBeVisible();
