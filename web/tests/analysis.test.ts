@@ -19,6 +19,7 @@ import {
   type PairSummary,
   shares,
 } from "../src/lib/analysis/summary";
+import { groupTies, MAX_TIE_DISTANCE } from "../src/lib/analysis/ties";
 import {
   type MapInfo,
   pieceWeights,
@@ -383,3 +384,58 @@ describe.each([
     });
   },
 );
+
+describe("groupTies", () => {
+  const weights = new Float64Array(6).fill(1);
+  const first = Int8Array.from([0, 0, 0, 1, 1, 1]);
+  const second = Int8Array.from([0, 0, 1, 1, 1, 1]);
+  // Answers split evenly on the third piece, and agree on the rest.
+  const answers = Array.from({ length: 20 }, (_, index) =>
+    index % 2 === 0 ? first : second,
+  );
+  const worse = Int8Array.from([0, 1, 1, 1, 1, 1]);
+  // Its groups named the other way round, which mustn't matter.
+  const renamed = Int8Array.from(second, (label) => 1 - label);
+  const ways = [
+    { labels: first, loss: 0.5 },
+    { labels: renamed, loss: 0.5 },
+    { labels: worse, loss: 1 },
+  ];
+
+  it("ties ways the answers can't tell apart, and only those", () => {
+    const groups = groupTies(ways, answers, weights, 2);
+    expect(
+      groups.map(({ leader, ties }) => [leader, ties.map(({ way }) => way)]),
+    ).toEqual([
+      [0, [1]],
+      [2, []],
+    ]);
+    expect(groups[0].options).toEqual([[0], [0], [0, 1], [1], [1], [1]]);
+    expect(groups[1].options.every((options) => options.length === 1)).toBe(
+      true,
+    );
+  });
+
+  it("keeps ways apart that differ in more than a few states", () => {
+    const halves = Int8Array.from({ length: 10 }, (_, index) =>
+      index < 5 ? 0 : 1,
+    );
+    const alternate = Int8Array.from({ length: 10 }, (_, index) => index % 2);
+    expect(groupingDistance(alternate, halves, 2)).toBeGreaterThan(
+      MAX_TIE_DISTANCE,
+    );
+    // The answers can't tell them apart, but they are far apart.
+    const groups = groupTies(
+      [
+        { labels: halves, loss: 1 },
+        { labels: alternate, loss: 1 },
+      ],
+      Array.from({ length: 10 }, (_, index) =>
+        index % 2 === 0 ? halves : alternate,
+      ),
+      new Float64Array(10).fill(1),
+      2,
+    );
+    expect(groups.map(({ ties }) => ties.length)).toEqual([0, 0]);
+  });
+});

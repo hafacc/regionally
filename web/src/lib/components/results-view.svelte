@@ -2,7 +2,7 @@
   import { compute } from "../analysis/client";
   import { MAX_LISTED_WAYS, type Method } from "../analysis/run";
   import type { ComputedResult } from "../analysis/worker";
-  import type { Atlas } from "../atlas";
+  import { type Atlas, shapesFor } from "../atlas";
   import type { StoredAnswer } from "../backend";
   import {
     MAX_COLORS,
@@ -57,6 +57,8 @@
   let groupCount = $state(4);
   let weightKind = $state<WeightKind>("count");
   let method = $state<Method>("exact");
+  // Admins only: list near-identical splits apart, or each with its best.
+  let nearIdentical = $state<"apart" | "grouped">("apart");
   // Index of the way shown on the big map; the best when results arrive.
   let selected = $state(0);
   let shownCard: HTMLElement | undefined = $state();
@@ -75,6 +77,7 @@
       weightKind,
       groupCount,
       method,
+      groupTies: admin && nearIdentical === "grouped",
     };
     let live = true;
     working = true;
@@ -108,6 +111,30 @@
   });
 
   const shown = $derived(result ? result.ways[selected] : undefined);
+  const grouped = $derived(
+    admin && nearIdentical === "grouped" ? result?.ties : undefined,
+  );
+  // The group the shown split belongs to, and every split in it.
+  const shownGroup = $derived(
+    grouped?.find(
+      ({ leader, ties }) =>
+        leader === selected || ties.some(({ way }) => way === selected),
+    ),
+  );
+  const shownMembers = $derived(
+    shownGroup
+      ? [shownGroup.leader, ...shownGroup.ties.map(({ way }) => way)]
+      : [],
+  );
+  const contestedNames = $derived(
+    shownGroup
+      ? new Intl.ListFormat("en-US").format(
+          shapesFor(map, atlas)
+            .filter((_, piece) => shownGroup.options[piece].length > 1)
+            .map(({ name }) => name),
+        )
+      : "",
+  );
 
   function choose(index: number): void {
     selected = index;
@@ -116,6 +143,12 @@
 
   function bits(value: number): string {
     return `${value.toFixed(3)} bits`;
+  }
+
+  /** A gap in bits with its sign, and none when it rounds to zero. */
+  function signedBits(value: number): string {
+    const sign = value >= 0.0005 ? "+" : value <= -0.0005 ? "−" : "";
+    return `${sign}${bits(Math.abs(value))}`;
   }
 </script>
 
@@ -131,6 +164,14 @@
         ["cheap", "Fast"],
       ]}
       bind:value={method}
+    />
+    <Segmented
+      label="Near-identical splits"
+      choices={[
+        ["apart", "Apart"],
+        ["grouped", "Grouped"],
+      ]}
+      bind:value={nearIdentical}
     />
     <Segmented
       label="Group size by"
@@ -181,11 +222,43 @@
             {map}
             {atlas}
             labels={shown.labels}
+            options={shownGroup?.leader === selected
+              ? shownGroup.options
+              : undefined}
             label={selected === 0
               ? `Best split into ${groupCount} regions`
               : `Option ${selected + 1} for ${groupCount} regions`}
           />
         </div>
+        {#if shownGroup && shownMembers.length > 1}
+          <div
+            class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted"
+            data-testid="ties"
+          >
+            <p>
+              {shownGroup.leader === selected
+                ? `Striped: ${contestedNames} could go either way.`
+                : `A near-identical split of option ${shownGroup.leader + 1}.`}
+              {#each shownGroup.ties as tie (tie.way)}
+                <span class="text-xs">
+                  Option {tie.way + 1}: {signedBits(tie.gap)}
+                  ± {bits(tie.error)}.
+                </span>
+              {/each}
+            </p>
+            <button
+              type="button"
+              class="h-8 rounded-full bg-surface-muted px-3 text-sm font-semibold text-text hover:bg-surface-hover"
+              onclick={() =>
+                (selected =
+                  shownMembers[
+                    (shownMembers.indexOf(selected) + 1) % shownMembers.length
+                  ])}
+            >
+              Next of {shownMembers.length}
+            </button>
+          </div>
+        {/if}
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap gap-3 text-xs text-muted">
             {#each Array.from(
@@ -228,22 +301,38 @@
         class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3"
         data-testid="ways"
       >
-        {#each result.ways.slice(0, MAX_LISTED_WAYS) as way, index (index)}
+        {#each grouped ??
+          result.ways.slice(0, MAX_LISTED_WAYS).map((_, index) => ({
+            leader: index,
+            ties: [],
+            options: undefined,
+          })) as group (group.leader)}
+          {@const index = group.leader}
+          {@const active =
+            selected === index ||
+            group.ties.some(({ way }) => way === selected)}
           <li>
             <button
               type="button"
-              class="flex w-full flex-col gap-1.5 rounded-xl p-2 text-left {selected ===
-              index
+              class="flex w-full flex-col gap-1.5 rounded-xl p-2 text-left {active
                 ? "bg-accent-soft ring-2 ring-accent"
                 : "bg-surface-muted hover:bg-surface-hover"}"
-              aria-pressed={selected === index}
+              aria-pressed={active}
               onclick={() => choose(index)}
             >
-              <span class="text-sm font-bold">{index + 1}</span>
+              <span class="flex justify-between text-sm font-bold">
+                {index + 1}
+                {#if group.ties.length > 0}
+                  <span class="font-normal text-muted">
+                    +{group.ties.length}
+                  </span>
+                {/if}
+              </span>
               <GroupMap
                 {map}
                 {atlas}
-                labels={way.labels}
+                labels={result.ways[index].labels}
+                options={group.options}
                 label="Option {index + 1} for {groupCount} regions"
               />
             </button>
@@ -272,8 +361,20 @@
           {/if}
           <p>
             Every answer counts for every number of regions, whatever its number
-            of colors. Splits that differ in only a few states count as one.
+            of colors.
           </p>
+          {#if admin}
+            <p>
+              <strong>Grouped</strong> puts a split with the best one above it
+              when they differ in at most 3 states and the answers can't tell
+              them apart: the gap in mean bits to the answers is under two
+              standard errors, so a different set of answers of the same size
+              could plausibly order them the other way. States the grouped
+              splits disagree on are striped. The gaps shown are each split's
+              mean bits minus its best's, ± one standard error, measured by the
+              exact score for either method.
+            </p>
+          {/if}
         </div>
       </details>
     </Card>

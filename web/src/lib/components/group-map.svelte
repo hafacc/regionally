@@ -11,6 +11,7 @@
     map,
     atlas,
     labels,
+    options,
     label,
   }: {
     /** The map the labels are for. */
@@ -19,6 +20,8 @@
     atlas: Atlas;
     /** Group per piece of the map. */
     labels: ArrayLike<number>;
+    /** Per piece, every group it could be in; more than one draws stripes. */
+    options?: readonly (readonly number[])[];
     /** What a screen reader hears for the picture. */
     label: string;
   } = $props();
@@ -66,9 +69,32 @@
     context.setTransform(scale, 0, 0, scale, -box[0] * scale, -box[1] * scale);
     context.clearRect(box[0], box[1], box[2], box[3]);
     context.lineJoin = "round";
+    // Stripes about 5 screen pixels wide, at 45°.
+    const band = (5 * ratio) / scale;
     shapes.forEach((path, index) => {
       context.fillStyle = fills[labels[index]] ?? "transparent";
       context.fill(path);
+      const choices = options?.[index];
+      if (choices && choices.length > 1) {
+        context.save();
+        context.clip(path);
+        const [left, top, boxWidth, boxHeight] = box;
+        for (
+          let offset = -boxHeight, stripe = 0;
+          offset < boxWidth;
+          offset += band, stripe++
+        ) {
+          context.fillStyle = fills[choices[stripe % choices.length]];
+          context.beginPath();
+          context.moveTo(left + offset, top);
+          context.lineTo(left + offset + band, top);
+          context.lineTo(left + offset + band + boxHeight, top + boxHeight);
+          context.lineTo(left + offset + boxHeight, top + boxHeight);
+          context.fill();
+        }
+        context.restore();
+        context.fillStyle = fills[labels[index]] ?? "transparent";
+      }
       // A hairline of the same color closes the antialiasing seams.
       context.strokeStyle = context.fillStyle;
       context.lineWidth = 0.6 / scale;
