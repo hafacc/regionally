@@ -19,6 +19,14 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap"
     >
+    <!-- The splash lifts only by script; without it, show the landing. -->
+    <noscript>
+      <style>
+        #splash {
+          display: none;
+        }
+      </style>
+    </noscript>
     %sveltekit.head%
   </head>
   <body>

@@ -3,6 +3,14 @@
   import { BASE_PATH } from "#lib/base.ts";
   import EmulatorBadge from "#lib/components/emulator-badge.svelte";
   import { backend, session, startSession } from "#lib/session.svelte.ts";
+  import {
+    OG_IMAGE,
+    SITE_DESCRIPTION,
+    SITE_JSON_LD,
+    SITE_NAME,
+    SITE_TITLE,
+    SITE_URL,
+  } from "#lib/site.ts";
 
   let { children } = $props();
 
@@ -14,15 +22,31 @@
     session.adminOpen = false;
     await backend.signOut();
   }
+
+  // The closing tag is split so it can't end this script block.
+  const jsonLd = `<script type="application/ld+json">${JSON.stringify(SITE_JSON_LD)}</${"script"}>`;
 </script>
 
 <svelte:head>
-  <title>Regionally</title>
-  <meta
-    name="description"
-    content="Paint the US into regions, then see the consensus regions."
-  >
+  <title>{SITE_TITLE}</title>
+  <meta name="description" content={SITE_DESCRIPTION}>
   <link rel="icon" href="{BASE_PATH}/icon.svg">
+  <link rel="canonical" href="{SITE_URL}/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="{SITE_URL}/">
+  <meta property="og:site_name" content={SITE_NAME}>
+  <meta property="og:title" content={SITE_TITLE}>
+  <meta property="og:description" content={SITE_DESCRIPTION}>
+  <meta property="og:image" content={OG_IMAGE.url}>
+  <meta property="og:image:width" content={String(OG_IMAGE.width)}>
+  <meta property="og:image:height" content={String(OG_IMAGE.height)}>
+  <meta property="og:image:alt" content={OG_IMAGE.alt}>
+  <meta property="og:locale" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content={SITE_TITLE}>
+  <meta name="twitter:description" content={SITE_DESCRIPTION}>
+  <meta name="twitter:image" content={OG_IMAGE.url}>
+  {@html jsonLd}
 </svelte:head>
 
 <div class="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 pb-8">

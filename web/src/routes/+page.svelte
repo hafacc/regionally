@@ -6,19 +6,25 @@
   import PaintView from "#lib/components/paint-view.svelte";
   import ResultsSection from "#lib/components/results-section.svelte";
   import { session } from "#lib/session.svelte.ts";
+  import { SITE_TITLE } from "#lib/site.ts";
+  import { browser } from "$app/env";
 
   // The one page: sign-in, then painting, then the results, with the admin
-  // view in their place while an admin has it open.
+  // view in their place while an admin has it open. The static build holds
+  // the signed-out landing, so it reads without JavaScript; with it, the
+  // splash covers the page until the real view has drawn.
   const view = $derived(
-    !session.ready
-      ? "loading"
-      : !session.account
-        ? "landing"
-        : session.admin && session.adminOpen
-          ? "admin"
-          : session.voted
-            ? "results"
-            : "paint",
+    !browser
+      ? "landing"
+      : !session.ready
+        ? "loading"
+        : !session.account
+          ? "landing"
+          : session.admin && session.adminOpen
+            ? "admin"
+            : session.voted
+              ? "results"
+              : "paint",
   );
 
   // The splash covers a full page load, until the first view has drawn its
@@ -30,8 +36,8 @@
   }
 
   const TITLES = {
-    landing: "Regionally",
-    loading: "Regionally",
+    landing: SITE_TITLE,
+    loading: SITE_TITLE,
     admin: "Admin | Regionally",
     results: "Results | Regionally",
     paint: "Paint the states | Regionally",
@@ -47,6 +53,7 @@
     class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-bg"
     role="status"
     aria-label="Loading"
+    id="splash"
     data-testid="splash"
     out:fade={{ duration: 200 }}
   >
