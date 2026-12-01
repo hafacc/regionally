@@ -1,0 +1,136 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Google is the only way in, so making accounts takes Google accounts.
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    // Set with `web/scripts/set-admin.ts`; nothing in the app can set it.
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+
+    function meta(id) {
+      return /databases/$(database)/documents/meta/$(id);
+    }
+
+    // The signed-in account's key in `meta/voted`: SHA-256 of its uid and a
+    // fixed suffix, as `voterKey` in `web/src/lib/backend.ts` computes it.
+    function myKey() {
+      return hashing.sha256(request.auth.uid + ':regionally-voter').toHexString();
+    }
+
+    // The voter keys, the answer count and the answer records, before and
+    // after this write. None of the meta docs exist until the first vote.
+    function votersBefore() {
+      return exists(meta('voted')) ? get(meta('voted')).data.voters : {};
+    }
+    function votersAfter() {
+      return existsAfter(meta('voted')) ? getAfter(meta('voted')).data.voters : {};
+    }
+    function countBefore() {
+      return exists(meta('count')) ? get(meta('count')).data.count : 0;
+    }
+    function countAfter() {
+      return existsAfter(meta('count')) ? getAfter(meta('count')).data.count : 0;
+    }
+    function recordsBefore() {
+      return exists(meta('answers')) ? get(meta('answers')).data.records : [];
+    }
+    function recordsAfter() {
+      return existsAfter(meta('answers')) ? getAfter(meta('answers')).data.records : [];
+    }
+
+    // Reads `meta/voted` inside the rules only; no client may read it.
+    function hasVoted() {
+      return request.auth != null && myKey() in votersBefore();
+    }
+
+    // A UTC day as `YYYYMMDD`.
+    function pad(number) {
+      return (number < 10 ? '0' : '') + string(number);
+    }
+    function dayStamp(time) {
+      return string(time.year()) + pad(time.month()) + pad(time.day());
+    }
+
+    // Yesterday, today or tomorrow, so a clock a little off either way
+    // across UTC midnight still submits: a day, never the time of day.
+    function validDay(stamp) {
+      return stamp in [
+        dayStamp(request.time - duration.value(1, 'd')),
+        dayStamp(request.time),
+        dayStamp(request.time + duration.value(1, 'd'))
+      ];
+    }
+
+    // One answer record, as `encodeRecord` in `web/src/lib/backend.ts`
+    // writes it: `n:N:assignment:YYYYMMDD`, the answer's number, its number
+    // of colors, one color digit per state (each below N) and its day.
+    // Nothing about who gave it.
+    function validRecord(record, n) {
+      let parts = record.split(':');
+      return parts.size() == 4
+        && parts[0] == string(n)
+        && parts[1].matches('[2-7]')
+        && parts[2].matches('[0-' + string(int(parts[1]) - 1) + ']{50}')
+        && validDay(parts[3]);
+    }
+
+    // This write is part of a vote: the count goes up by exactly one, the
+    // records gain exactly that answer at the end and keep the rest as they
+    // were, and only the caller's key, absent before, is added to the voters.
+    // Every write in a vote checks all of it, so none can be made alone.
+    function isVote() {
+      let n = countAfter();
+      let before = recordsBefore();
+      let after = recordsAfter();
+      let added = votersAfter().diff(votersBefore());
+      return signedIn()
+        && n == countBefore() + 1
+        && before.size() == n - 1
+        && after.size() == n
+        // An empty slice is an error in the rules, so the first is apart.
+        && (n == 1 || after[0:n - 1] == before)
+        && validRecord(after[n - 1], n)
+        && !(myKey() in votersBefore())
+        && added.addedKeys() == [myKey()].toSet()
+        && added.removedKeys().size() == 0
+        && added.changedKeys().size() == 0
+        && votersAfter()[myKey()] == true;
+    }
+
+    match /meta/count {
+      // The number of answers, to number the next one.
+      allow get: if signedIn() || isAdmin();
+      allow create, update: if isVote()
+        && request.resource.data.keys().hasOnly(['count']);
+    }
+
+    match /meta/answers {
+      // Every answer, in one document so the results cost one read. Seeing
+      // them first would sway a person's own, so only voters and admins may.
+      allow get: if hasVoted() || isAdmin();
+      allow create, update: if isVote()
+        && request.resource.data.keys().hasOnly(['records']);
+    }
+
+    match /meta/voted {
+      // Which keys have voted. Nobody reads it, admins included: Firestore
+      // keeps a map's keys in an order that could pair keys with answers.
+      allow get: if false;
+      allow create, update: if isVote()
+        && request.resource.data.keys().hasOnly(['voters']);
+    }
+
+    // Never stored: asking for one's own key here succeeds exactly when it
+    // is in `meta/voted`, which is how a person learns they've voted
+    // without anyone reading the voter map.
+    match /voters/{key} {
+      allow get: if signedIn() && key == myKey() && hasVoted();
+    }
+  }
+}

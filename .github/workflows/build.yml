@@ -1,0 +1,44 @@
+name: build
+
+# The build/test gate: every push to main and every PR, and reused by deploy.yml
+# (with upload-pages) so a deploy can't publish over a red build.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      upload-pages:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      # The Auth and Firestore emulators behind the rules suite run on the JVM.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm install -g firebase-tools@15.37.0
+      - run: bun install --frozen-lockfile
+      - run: bun lint
+      - run: bun run test
+      - run: bun rules
+      # No base path: regionally.hafa.cc (static/CNAME) serves it at its root.
+      - run: bun export
+      - if: inputs.upload-pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/out

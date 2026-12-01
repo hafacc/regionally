@@ -1,0 +1,286 @@
+import { expect, type Page, test } from "@playwright/test";
+
+const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
+
+/** The local backend's one account's keys, as `local-backend.ts`. */
+const DEAL_KEY = "regionally:deal:local-user:states";
+const DRAFT_KEY = "regionally:draft:local-user:states";
+
+/** Sign in with the local backend's pretend Google, dealt `colors` colors. */
+async function signIn(page: Page, colors = 4): Promise<void> {
+  await page.goto("/");
+  await page.evaluate(
+    ([dealKey, count]) => localStorage.setItem(dealKey, count),
+    [DEAL_KEY, String(colors)],
+  );
+  await page.getByRole("button", { name: "Sign in with Google" }).click();
+  await expect(page).toHaveURL(/\/paint\/$/);
+  await expect(page.locator("svg[role=application]")).toBeVisible();
+}
+
+/** Whether anything runs off the side of the screen. */
+function overflows(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth,
+  );
+}
+
+type Point = [number, number];
+
+/**
+ * One touch gesture: every finger goes down at its first point together,
+ * moves through `steps` even steps to its last, and lifts. Sent through the
+ * Chrome DevTools protocol, so the page sees real touches.
+ */
+async function gesture(
+  page: Page,
+  fingers: [Point, Point][],
+  steps = 12,
+): Promise<void> {
+  const client = await page.context().newCDPSession(page);
+  const at = (step: number) =>
+    fingers.map(([[fromX, fromY], [toX, toY]], id) => ({
+      id,
+      x: fromX + ((toX - fromX) * step) / steps,
+      y: fromY + ((toY - fromY) * step) / steps,
+    }));
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: at(0),
+  });
+  for (let step = 1; step <= steps; step++) {
+    await client.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: at(step),
+    });
+  }
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await client.detach();
+}
+
+/** The page's scroll and pinch zoom, which touches on the map must not move. */
+function pageView(page: Page) {
+  return page.evaluate(() => ({
+    scrollY: Math.round(window.scrollY),
+    scale: window.visualViewport?.scale ?? 1,
+  }));
+}
+
+async function viewBox(page: Page): Promise<number[]> {
+  const value = await page
+    .locator("svg[role=application]")
+    .getAttribute("viewBox");
+  return (value ?? "").split(" ").map(Number);
+}
+
+async function painted(page: Page): Promise<number> {
+  const text = await page.getByTestId("painted").textContent();
+  return Number(text?.match(/^(\d+)/)?.[1]);
+}
+
+test("paint, pinch and move the map by touch on a phone", async ({ page }) => {
+  await signIn(page);
+  // The tool row is made of whole groups of buttons, with no dividers to
+  // end a line on.
+  const toolParts = await page
+    .getByRole("toolbar", { name: "Tools" })
+    .evaluate((toolbar) =>
+      [...toolbar.children].map((child) =>
+        child.querySelector("button") ? "group" : child.tagName,
+      ),
+    );
+  expect(toolParts.every((part) => part === "group")).toBe(true);
+  expect(await overflows(page)).toBe(false);
+  const map = page.locator("svg[role=application]");
+  // Where the map is on screen, after any scrolling a button tap caused.
+  let box = { x: 0, y: 0, width: 0, height: 0 };
+  let before = { scrollY: 0, scale: 1 };
+  const settle = async () => {
+    await map.scrollIntoViewIfNeeded();
+    const found = await map.boundingBox();
+    if (!found) throw new Error("no map");
+    box = found;
+    before = await pageView(page);
+  };
+  const at = (x: number, y: number): Point => [
+    box.x + box.width * x,
+    box.y + box.height * y,
+  ];
+
+  // Painting by dragging a finger across the map.
+  await page
+    .getByRole("toolbar", { name: "Colors" })
+    .getByRole("button", { name: /^Light blue/ })
+    .click();
+  await settle();
+  await gesture(page, [[at(0.15, 0.45), at(0.85, 0.45)]]);
+  const afterDrag = await painted(page);
+  expect(afterDrag).toBeGreaterThan(5);
+  // A finger dragged down the map paints too, rather than scroll the page.
+  await gesture(page, [[at(0.5, 0.1), at(0.5, 0.8)]]);
+  expect(await painted(page)).toBeGreaterThan(afterDrag);
+  expect(await pageView(page)).toEqual(before);
+
+  // Two fingers spreading zoom the map in, not the page, and paint nothing.
+  const paintedBefore = await painted(page);
+  const [, , homeWidth] = await viewBox(page);
+  await gesture(page, [
+    [at(0.45, 0.5), at(0.3, 0.5)],
+    [at(0.55, 0.5), at(0.7, 0.5)],
+  ]);
+  const [, , zoomedWidth] = await viewBox(page);
+  expect(zoomedWidth).toBeLessThan(homeWidth / 2);
+  expect(await painted(page)).toBe(paintedBefore);
+  expect(await pageView(page)).toEqual(before);
+  // And pinching back in zooms out again.
+  await gesture(page, [
+    [at(0.3, 0.5), at(0.45, 0.5)],
+    [at(0.7, 0.5), at(0.55, 0.5)],
+  ]);
+  expect((await viewBox(page))[2]).toBeGreaterThan(zoomedWidth * 2);
+
+  // With Move, one finger drags the map around, also without scrolling.
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Move" }).click();
+  await settle();
+  const [startX, startY] = await viewBox(page);
+  await gesture(page, [[at(0.6, 0.6), at(0.3, 0.3)]]);
+  const [movedX, movedY] = await viewBox(page);
+  expect(movedX).toBeGreaterThan(startX);
+  expect(movedY).toBeGreaterThan(startY);
+  expect(await painted(page)).toBe(paintedBefore);
+  expect(await pageView(page)).toEqual(before);
+
+  await page.getByRole("button", { name: "Fit" }).click();
+});
+
+test("the whole flow fits a 375x667 phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Sign in with Google" }),
+  ).toBeInViewport();
+  expect(await overflows(page)).toBe(false);
+  await page.screenshot({ path: `${SCREENSHOTS}/landing-phone.png` });
+
+  // Two camps of other people's answers: west against east, a few apart.
+  await page.evaluate(() => {
+    const answers = Array.from({ length: 12 }, (_, index) => ({
+      id: String(index + 1),
+      colorCount: 3,
+      assignment: Array.from({ length: 50 }, (_, piece) =>
+        String(
+          (piece * 7 + index) % 11 === 0
+            ? 2
+            : piece < (index % 2 === 0 ? 20 : 30)
+              ? 0
+              : 1,
+        ),
+      ).join(""),
+      day: Date.UTC(2026, 10, 1 + index),
+    }));
+    localStorage.setItem("regionally:local:answers", JSON.stringify(answers));
+  });
+  await signIn(page, 5);
+
+  // Everything for painting is on screen at once, without scrolling: the
+  // instructions fold away behind a link.
+  const instructions = page.getByText("Pinch or use Move");
+  await expect(instructions).toBeHidden();
+  const parts = {
+    submit: page.getByRole("button", { name: "Submit" }),
+    colors: page.getByRole("toolbar", { name: "Colors" }),
+    map: page.locator("svg[role=application]"),
+    tools: page.getByRole("toolbar", { name: "Tools" }),
+    painted: page.getByTestId("painted"),
+  };
+  const layout: Record<string, [number, number]> = {};
+  for (const [part, locator] of Object.entries(parts)) {
+    await expect(locator).toBeInViewport({ ratio: 1 });
+    const box = await locator.boundingBox();
+    if (box) layout[part] = [Math.round(box.y), Math.round(box.y + box.height)];
+  }
+  console.log("layout 375x667", JSON.stringify(layout));
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(await overflows(page)).toBe(false);
+  await page.getByText("How to paint").click();
+  await expect(instructions).toBeVisible();
+  await page.getByText("How to paint").click();
+
+  // Paint a few states, then blink the rest.
+  await page
+    .getByRole("toolbar", { name: "Colors" })
+    .getByRole("button", { name: /^Light blue/ })
+    .click();
+  const map = await parts.map.boundingBox();
+  if (!map) throw new Error("no map");
+  await gesture(page, [
+    [
+      [map.x + map.width * 0.15, map.y + map.height * 0.45],
+      [map.x + map.width * 0.85, map.y + map.height * 0.45],
+    ],
+  ]);
+  await page.screenshot({ path: `${SCREENSHOTS}/painting-phone.png` });
+  await page.getByRole("button", { name: "Show unpainted" }).click();
+  await expect(page.locator("path.flash-unpainted").first()).toBeAttached();
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${SCREENSHOTS}/painting-flash-phone.png` });
+
+  // A finished draft; the dialog fits, with buttons big enough to tap.
+  await page.evaluate((draftKey) => {
+    localStorage.setItem(
+      draftKey,
+      "0".repeat(20) + "1".repeat(20) + "4".repeat(10),
+    );
+  }, DRAFT_KEY);
+  await page.reload();
+  await expect(page.getByTestId("painted")).toHaveText(
+    "50 of 50 states painted",
+  );
+  const dialog = page.getByRole("dialog", { name: "Submit for good?" });
+  await page.getByRole("button", { name: "Submit" }).tap();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  for (const name of ["Keep painting", "Submit for good"]) {
+    const button = await dialog.getByRole("button", { name }).boundingBox();
+    expect(button?.height ?? 0).toBeGreaterThanOrEqual(40);
+  }
+  await expect(dialog).toContainText("You didn't use 2 colors");
+  await page.screenshot({ path: `${SCREENSHOTS}/submit-dialog-phone.png` });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Submit" }).tap();
+  await dialog.getByRole("button", { name: "Submit for good" }).tap();
+
+  await expect(page).toHaveURL(/\/results\/$/);
+  await expect(page.getByTestId("answer-count")).toHaveText("From 13 answers");
+  await expect(
+    page.getByTestId("ways").getByRole("button").first(),
+  ).toBeVisible();
+  expect(await overflows(page)).toBe(false);
+  await page.screenshot({ path: `${SCREENSHOTS}/results-phone.png` });
+});
+
+test("a draft from when 8 colors were offered is dropped", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(
+    ([dealKey, draftKey]) => {
+      localStorage.setItem(dealKey, "8");
+      localStorage.setItem(draftKey, "7".repeat(50));
+    },
+    [DEAL_KEY, DRAFT_KEY],
+  );
+  await page.getByRole("button", { name: "Sign in with Google" }).click();
+  await expect(page.getByTestId("painted")).toHaveText(
+    "0 of 50 states painted",
+  );
+  const colors = await page
+    .getByRole("toolbar", { name: "Colors" })
+    .getByRole("button")
+    .count();
+  expect(colors).toBeGreaterThanOrEqual(2);
+  expect(colors).toBeLessThanOrEqual(7);
+});
