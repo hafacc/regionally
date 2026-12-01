@@ -52,6 +52,13 @@
     (fips) => CENSUS_REGIONS[STATE_BY_FIPS.get(fips)?.postal ?? ""] ?? 4,
   );
 
+  let {
+    onready,
+  }: {
+    /** Called once its first content is drawn, or has failed to load. */
+    onready?: () => void;
+  } = $props();
+
   let atlas = $state.raw<Atlas | null>(null);
   let busy = $state(false);
   let failure = $state("");
@@ -61,7 +68,8 @@
       .then((loaded) => {
         atlas = loaded;
       })
-      .catch((error) => console.warn("atlas", error));
+      .catch((error) => console.warn("atlas", error))
+      .finally(() => onready?.());
   });
 
   async function signIn(): Promise<void> {

@@ -4,6 +4,13 @@
   import ResultsView from "#lib/components/results-view.svelte";
   import { backend } from "#lib/session.svelte.ts";
 
+  let {
+    onready,
+  }: {
+    /** Called once its first content is drawn, or has failed to load. */
+    onready?: () => void;
+  } = $props();
+
   let atlas = $state.raw<Atlas | null>(null);
   let answers = $state.raw<StoredAnswer[] | null>(null);
   let failure = $state("");
@@ -16,6 +23,7 @@
       .catch((error) => {
         console.warn("atlas", error);
         failure = "The map couldn't load. Reload to try again.";
+        onready?.();
       });
     backend
       .answers()
@@ -25,6 +33,7 @@
       .catch((error) => {
         console.warn("answers", error);
         failure = "The answers couldn't load. Reload to try again.";
+        onready?.();
       });
   });
 </script>
@@ -41,8 +50,6 @@
 
 {#if failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
-{:else if !atlas || answers === null}
-  <p class="text-muted">Loading the answers…</p>
-{:else}
-  <ResultsView {atlas} {answers} />
+{:else if atlas && answers !== null}
+  <ResultsView {atlas} {answers} {onready} />
 {/if}

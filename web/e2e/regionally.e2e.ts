@@ -218,8 +218,13 @@ test("sign in, paint, submit once, see results, then admin", async ({
   expect(stored.last.id).toBe("31");
   expect(stored.draft).toBeNull();
 
-  // Later visits go straight to the results, with no way to admin.
+  // Later visits go straight to the results, with no way to admin, behind a
+  // splash that lifts only once the results are worked out.
   await page.reload();
+  await expect(page.getByTestId("splash")).toBeHidden();
+  await expect(
+    page.getByTestId("ways").getByRole("button").first(),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "The consensus regions" }),
   ).toBeVisible();

@@ -13,6 +13,13 @@
   import { UNPAINTED } from "#lib/palette.ts";
   import { backend, refreshStatus, session } from "#lib/session.svelte.ts";
 
+  let {
+    onready,
+  }: {
+    /** Called once its first content is drawn, or has failed to load. */
+    onready?: () => void;
+  } = $props();
+
   const map = STATES_MAP;
 
   let atlas = $state.raw<Atlas | null>(null);
@@ -35,6 +42,7 @@
       .catch((error) => {
         console.warn("atlas", error);
         failure = "The map couldn't load. Reload to try again.";
+        onready?.();
       });
   });
 
@@ -50,6 +58,10 @@
         loadedFor = uid;
       });
     }
+  });
+
+  $effect(() => {
+    if (atlas && loadedFor) onready?.();
   });
 
   // The submit confirmation is a modal dialog, open while `confirming` says so.
@@ -99,9 +111,9 @@
   }
 </script>
 
-{#if !atlas || loadedFor === null}
-  <p class="text-muted">Loading the map…</p>
-{:else}
+{#if !atlas && failure}
+  <p class="text-sm text-danger" role="alert">{failure}</p>
+{:else if atlas && loadedFor !== null}
   <!-- On a phone the title takes the first line, and Submit sits beside the
        folded instructions; wider, Submit sits beside the title and text. -->
   <section class="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1">
