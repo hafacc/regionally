@@ -26,6 +26,8 @@ export interface Atlas {
   shapes: ReadonlyMap<string, PieceShape>;
   /** Borders between states, DC's left out, as one path. */
   stateBorders: string;
+  /** The outline of the whole country, coasts and islands included. */
+  nationBorder: string;
 }
 
 /** Size of the projected US the atlas draws into. */
@@ -87,6 +89,8 @@ export function buildAtlas(topology: Topology): Atlas {
           (left, right) => left !== right && !isDc(left) && !isDc(right),
         ),
       ) ?? "",
+    nationBorder:
+      path(mesh(topology, stateObject, (left, right) => left === right)) ?? "",
   };
 }
 

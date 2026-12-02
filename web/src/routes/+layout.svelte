@@ -49,8 +49,14 @@
   {@html jsonLd}
 </svelte:head>
 
-<div class="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 pb-8">
-  <header class="flex h-12 items-center justify-between gap-4 sm:h-16">
+<!-- While painting on a phone, the page is exactly the screen tall and the
+     map takes what the rest leaves, like an app, so nothing scrolls. -->
+<div
+  class="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 pb-8 phone:has-[[data-paint-app]]:h-dvh phone:has-[[data-paint-app]]:pb-3"
+>
+  <header
+    class="flex h-12 shrink-0 items-center justify-between gap-4 sm:h-16 short:h-10"
+  >
     <a
       href="{BASE_PATH}/"
       onclick={() => (session.adminOpen = false)}
@@ -79,6 +85,8 @@
       </nav>
     {/if}
   </header>
-  <main class="flex flex-1 flex-col gap-3 sm:gap-4">{@render children()}</main>
+  <main class="flex min-h-0 flex-1 flex-col gap-3 sm:gap-4">
+    {@render children()}
+  </main>
 </div>
 <EmulatorBadge />

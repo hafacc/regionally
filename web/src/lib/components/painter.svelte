@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { type Atlas, shapesFor, US_VIEW_BOX } from "../atlas";
   import type { MapInfo } from "../maps";
   import { GROUP_NAMES, groupFill, UNPAINTED } from "../palette";
@@ -30,16 +31,29 @@
 
   /** How long `showMissing` blinks what's missing, in ms. */
   const FLASH_MILLIS = 2400;
+  /**
+   * Space kept clear above and below the whole map, in pixels, for the state's
+   * name and the note from Submit.
+   */
+  const LABEL_ROOM = 40;
+  /** Space that clears the state's name instead, beside the map, in pixels. */
+  const LABEL_SIDE_ROOM = 240;
 
   const shapes = $derived(shapesFor(map, atlas));
-  const home = US_VIEW_BOX;
 
   let tool = $state<Tool>("paint");
   let activeColor = $state(0);
   $effect(() => {
     if (activeColor >= colorCount) activeColor = colorCount - 1;
   });
-  let viewBox = $state<[number, number, number, number]>([0, 0, 975, 610]);
+  let viewBox = $state<[number, number, number, number]>([...US_VIEW_BOX]);
+  // The map's box in pixels, which the view box always matches in shape.
+  let boxWidth = $state(0);
+  let boxHeight = $state(0);
+  // The box size the view box was last fitted to.
+  let fitted = { width: 0, height: 0 };
+  // Whether the view is the whole map, so a resize refits it.
+  let atHome = true;
   let hovered = $state<number | null>(null);
   // The state last painted or tapped, named and outlined until another is.
   let lastTouched = $state<number | null>(null);
@@ -64,10 +78,62 @@
   // Set by a pinch until every finger is up, so a finger left down doesn't
   // start painting.
   let pinched = false;
+  // The state named before the current stroke, named again if a pinch takes
+  // the stroke back.
+  let touchedBeforeStroke: number | null = null;
 
+  $effect(() => () => clearTimeout(flashTimer));
+
+  /**
+   * The whole map, centered in the box, clear of the state's name: with room
+   * above and below it, or beside it where the box is wide, whichever lets
+   * the map be bigger.
+   */
+  function homeView(): [number, number, number, number] {
+    const [x, y, width, height] = US_VIEW_BOX;
+    const scale = Math.max(
+      Math.min(boxWidth / width, (boxHeight - 2 * LABEL_ROOM) / height),
+      Math.min((boxWidth - 2 * LABEL_SIDE_ROOM) / width, boxHeight / height),
+      // A box too small for either still shows the map, under the name.
+      Math.min(boxWidth / width, boxHeight / height) / 2,
+    );
+    const viewWidth = boxWidth / scale;
+    const viewHeight = boxHeight / scale;
+    return [
+      x - (viewWidth - width) / 2,
+      y - (viewHeight - height) / 2,
+      viewWidth,
+      viewHeight,
+    ];
+  }
+
+  function goHome(): void {
+    viewBox = homeView();
+    atHome = true;
+  }
+
+  // On a resize, refit the whole map, or keep a zoomed view's center and scale.
   $effect(() => {
-    viewBox = [...home];
-    return () => clearTimeout(flashTimer);
+    const width = boxWidth;
+    const height = boxHeight;
+    if (width <= 0 || height <= 0) return;
+    untrack(() => {
+      if (atHome || fitted.width === 0) {
+        goHome();
+      } else {
+        const [x, y, viewWidth, viewHeight] = viewBox;
+        const perPixel = viewWidth / fitted.width;
+        const centerX = x + viewWidth / 2;
+        const centerY = y + viewHeight / 2;
+        viewBox = [
+          centerX - (width * perPixel) / 2,
+          centerY - (height * perPixel) / 2,
+          width * perPixel,
+          height * perPixel,
+        ];
+      }
+      fitted = { width, height };
+    });
   });
 
   const painted = $derived(
@@ -155,6 +221,7 @@
       if (tool === "move") {
         panStart = { x: event.clientX, y: event.clientY, box: [...viewBox] };
       } else {
+        touchedBeforeStroke = lastTouched;
         beginStroke();
         lastPoint = null;
         paintAlong(event.clientX, event.clientY);
@@ -172,13 +239,15 @@
   }
 
   // The second finger turns the gesture into a pinch, taking back anything
-  // the first finger painted on its way down.
+  // the first finger painted or named on its way down.
   function startPinch(): void {
     if (stroke) {
       for (const [index, color] of stroke) colors[index] = color;
       stroke = null;
       lastPoint = null;
+      lastTouched = touchedBeforeStroke;
     }
+    hovered = null;
     panStart = null;
     pinched = true;
     pinch = pinchNow();
@@ -193,7 +262,7 @@
     const [x, y, width, height] = viewBox;
     const anchorX = x + ((pinch.x - rect.left) * width) / rect.width;
     const anchorY = y + ((pinch.y - rect.top) * height) / rect.height;
-    const [, , homeWidth] = home;
+    const [, , homeWidth] = homeView();
     const newWidth = Math.min(
       homeWidth,
       Math.max(
@@ -208,12 +277,18 @@
       newWidth,
       newHeight,
     ];
+    atHome = false;
     pinch = next;
   }
 
   function onPointerMove(event: PointerEvent): void {
     // Under pointer capture the event target is the svg; find what's beneath.
-    hovered = indexAt(event.clientX, event.clientY);
+    // Only a hovering pointer names what's under it: a finger names a state
+    // by painting or tapping it, never by pinching or panning over it.
+    hovered =
+      event.pointerType === "touch"
+        ? null
+        : indexAt(event.clientX, event.clientY);
     if (pointers.has(event.pointerId)) {
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     }
@@ -231,6 +306,7 @@
         width,
         height,
       ];
+      atHome = false;
     } else if (stroke) {
       paintAlong(event.clientX, event.clientY);
     }
@@ -251,7 +327,7 @@
         ? toMap(clientX, clientY)
         : new DOMPoint(x + width / 2, y + height / 2);
     if (!center) return;
-    const [, , homeWidth] = home;
+    const [, , homeWidth] = homeView();
     const newWidth = Math.min(
       homeWidth,
       Math.max(homeWidth / 16, width / factor),
@@ -263,6 +339,7 @@
       newWidth,
       height * scale,
     ];
+    atHome = false;
   }
 
   function onWheel(event: WheelEvent): void {
@@ -302,8 +379,12 @@
     "h-9 rounded-full bg-surface-muted px-3.5 text-sm font-semibold text-text hover:bg-surface-hover disabled:opacity-40";
 </script>
 
-<div class="flex flex-col gap-2.5">
-  <div class="flex flex-wrap gap-1.5" role="toolbar" aria-label="Colors">
+<div class="flex flex-col gap-2.5 phone:min-h-0 phone:flex-1">
+  <div
+    class="flex shrink-0 flex-wrap gap-1.5"
+    role="toolbar"
+    aria-label="Colors"
+  >
     {#each usedCounts as count, color (color)}
       <button
         type="button"
@@ -326,14 +407,17 @@
     {/each}
   </div>
 
-  <!-- On a short, wide screen the map shrinks so the tools stay in view. -->
+  <!-- On a short, wide screen the map shrinks so the tools stay in view; on a
+       phone it takes all the height the rest leaves. -->
   <div
-    class="w-full max-w-[calc((100dvh-17rem)*1.6)] min-w-72 self-center relative overflow-hidden rounded-2xl bg-surface-muted"
+    class="relative aspect-[975/690] w-full max-w-[calc((100dvh-17rem)*1.41)] min-w-72 self-center overflow-hidden rounded-2xl bg-surface-muted phone:aspect-auto phone:min-h-0 phone:max-w-none phone:flex-1"
+    bind:clientWidth={boxWidth}
+    bind:clientHeight={boxHeight}
   >
     <!-- On the map, so it's in view wherever the map is; it never blocks a tap. -->
     <!-- Always displayed, even empty, so screen readers announce what fills it. -->
     <p
-      class="pointer-events-none absolute bottom-2 left-1/2 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 text-center text-xs font-semibold text-danger sm:text-sm"
+      class="pointer-events-none absolute bottom-2 left-1/2 z-10 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 text-center text-xs font-semibold text-danger sm:text-sm"
       role="status"
       data-testid="missing"
     >
@@ -347,7 +431,7 @@
     </p>
     {#if named !== null && shapes[named]}
       <p
-        class="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-surface/90 px-2.5 py-1 text-sm text-muted shadow-sm"
+        class="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-full bg-surface/90 px-2.5 py-1 text-sm text-muted shadow-sm"
         data-testid="named"
       >
         <span
@@ -365,7 +449,8 @@
     {/if}
     <svg
       bind:this={svg}
-      class="block h-auto w-full touch-none select-none {tool === "move"
+      class="absolute inset-0 block h-full w-full touch-none select-none {tool ===
+      "move"
         ? "cursor-grab"
         : "cursor-crosshair"}"
       viewBox={viewBox.join(" ")}
@@ -399,6 +484,17 @@
         vector-effect="non-scaling-stroke"
         pointer-events="none"
       />
+      <!-- The coasts and borders, darker, so an unpainted island or edge state
+           still stands out from the background. -->
+      <path
+        d={atlas.nationBorder}
+        fill="none"
+        stroke="var(--color-nation-line)"
+        stroke-width="1.25"
+        stroke-linejoin="round"
+        vector-effect="non-scaling-stroke"
+        pointer-events="none"
+      />
       <!-- The named state, outlined rather than tinted: its fill is its color. -->
       {#if named !== null && shapes[named]}
         <path
@@ -425,7 +521,7 @@
 
   <!-- Each group of tools wraps as a whole, so no line ends in a divider. -->
   <div
-    class="flex flex-wrap items-center gap-x-4 gap-y-2"
+    class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2"
     role="toolbar"
     aria-label="Tools"
   >
@@ -481,9 +577,7 @@
       >
         −
       </button>
-      <button type="button" class={quiet} onclick={() => (viewBox = [...home])}>
-        Fit
-      </button>
+      <button type="button" class={quiet} onclick={goHome}>Fit</button>
     </div>
   </div>
 
