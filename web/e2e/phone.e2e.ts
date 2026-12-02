@@ -125,6 +125,7 @@ test("paint, pinch and move the map by touch on a phone", async ({ page }) => {
 
   // Two fingers spreading zoom the map in, not the page, and paint nothing.
   const paintedBefore = await painted(page);
+  const namedBefore = await page.getByTestId("named").textContent();
   const [, , homeWidth] = await viewBox(page);
   await gesture(page, [
     [at(0.45, 0.5), at(0.3, 0.5)],
@@ -133,6 +134,8 @@ test("paint, pinch and move the map by touch on a phone", async ({ page }) => {
   const [, , zoomedWidth] = await viewBox(page);
   expect(zoomedWidth).toBeLessThan(homeWidth / 2);
   expect(await painted(page)).toBe(paintedBefore);
+  // Nor do they name the state under them: the last one painted stays named.
+  expect(await page.getByTestId("named").textContent()).toBe(namedBefore);
   expect(await pageView(page)).toEqual(before);
   // And pinching back in zooms out again.
   await gesture(page, [

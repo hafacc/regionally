@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+/* A phone held either way: narrow, or a touch screen too short for the page
+   around the map. The paint view fills the screen there. */
+@custom-variant phone {
+  @media (max-width: 639px) {
+    @slot;
+  }
+  @media (pointer: coarse) and (max-height: 500px) {
+    @slot;
+  }
+}
+/* A phone on its side, where every row above the map costs map. */
+@custom-variant short (@media (pointer: coarse) and (max-height: 500px));
+
 /* Semantic tokens: components name a role (surface, muted, accent), never a
    raw color, so dark mode is this file alone. Cool survey-map paper, slate
    ink and a lake-blue accent, so the painted group colors are the only loud
@@ -31,6 +44,7 @@
   --color-flash: #15212b;
   --color-piece-line: rgba(255, 255, 255, 0.7);
   --color-state-line: rgba(21, 33, 43, 0.5);
+  --color-nation-line: rgba(21, 33, 43, 0.8);
 
   --color-group-0: #e69f00;
   --color-group-1: #56b4e9;
@@ -69,10 +83,11 @@
     --color-danger: #f08080;
     --color-danger-soft: rgba(240, 128, 128, 0.14);
 
-    --color-unpainted: #2c3940;
+    --color-unpainted: #34434b;
     --color-flash: #e6ecea;
     --color-piece-line: rgba(15, 21, 25, 0.6);
     --color-state-line: rgba(230, 236, 234, 0.55);
+    --color-nation-line: rgba(230, 236, 234, 0.9);
 
     --color-group-0: #f0b23a;
     --color-group-1: #74c3ef;

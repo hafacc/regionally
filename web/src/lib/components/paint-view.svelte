@@ -153,57 +153,69 @@
 {#if !atlas && failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
 {:else if atlas && loadedFor !== null}
-  <!-- On a phone the title takes the first line, and Submit sits beside the
-       folded instructions; wider, Submit sits beside the title and text. -->
-  <section class="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1">
-    <h1
-      class="col-span-2 text-xl font-extrabold tracking-tight sm:col-span-1 sm:text-2xl"
+  <div
+    class="flex flex-col gap-3 sm:gap-4 phone:min-h-0 phone:flex-1"
+    data-paint-app
+  >
+    <!-- On a phone the title takes the first line, and Submit sits beside the
+       folded instructions; wider, Submit sits beside the title and text. On a
+       phone on its side, the title gives its line to the map. -->
+    <section
+      class="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1"
     >
-      Paint the states into {colorCount} regions
-    </h1>
-    <p class="col-start-1 hidden max-w-2xl text-sm text-muted sm:block">
-      Pick a color, then tap or drag over states. Paint every state, and use
-      every color. Colors are only labels: what counts is which states share
-      one, not which color they get. Regions don't have to touch. You can change
-      anything until you submit. After that, it's final.
-    </p>
-    <details class="col-start-1 self-start text-sm text-muted sm:hidden">
-      <summary class="cursor-pointer py-2 font-semibold text-accent">
-        How to paint
-      </summary>
-      <p>
-        Pick a color, then tap or drag over states. Pinch or use Move to get
-        around. Paint every state, and use every color. Colors are only labels:
-        what counts is which states share one, not which color they get. Regions
-        don't have to touch. You can change anything until you submit. After
-        that, it's final.
-      </p>
-    </details>
-    <Button
-      class="col-start-2 row-start-2 self-start max-sm:h-10 max-sm:px-4 sm:row-span-2 sm:row-start-1 sm:self-center"
-      disabled={submitting}
-      onclick={pressSubmit}
-    >
-      Submit
-      <span class="font-normal tabular-nums opacity-80" data-testid="painted"
-        >{painted}/{colors.length}</span
+      <h1
+        class="col-span-2 text-xl font-extrabold tracking-tight sm:col-span-1 sm:text-2xl short:sr-only"
       >
-    </Button>
-  </section>
+        Paint the states into {colorCount} regions
+      </h1>
+      <p
+        class="col-start-1 hidden max-w-2xl text-sm text-muted sm:block short:hidden"
+      >
+        Pick a color, then tap or drag over states. Paint every state, and use
+        every color. Colors are only labels: what counts is which states share
+        one, not which color they get. Regions don't have to touch. You can
+        change anything until you submit. After that, it's final.
+      </p>
+      <details
+        class="col-start-1 self-start text-sm text-muted sm:hidden short:block"
+      >
+        <summary class="cursor-pointer py-2 font-semibold text-accent">
+          How to paint
+        </summary>
+        <p>
+          Pick a color, then tap or drag over states. Pinch or use Move to get
+          around. Paint every state, and use every color. Colors are only
+          labels: what counts is which states share one, not which color they
+          get. Regions don't have to touch. You can change anything until you
+          submit. After that, it's final.
+        </p>
+      </details>
+      <Button
+        class="col-start-2 row-start-2 self-start max-sm:h-10 max-sm:px-4 sm:row-span-2 sm:row-start-1 sm:self-center"
+        disabled={submitting}
+        onclick={pressSubmit}
+      >
+        Submit
+        <span class="font-normal tabular-nums opacity-80" data-testid="painted"
+          >{painted}/{colors.length}</span
+        >
+      </Button>
+    </section>
 
-  {#if failure}
-    <p class="text-sm text-danger" role="alert">{failure}</p>
-  {/if}
+    {#if failure}
+      <p class="text-sm text-danger" role="alert">{failure}</p>
+    {/if}
 
-  <Painter
-    bind:this={painter}
-    {map}
-    {atlas}
-    {colorCount}
-    bind:colors
-    onchange={changed}
-    notice={missingNote}
-  />
+    <Painter
+      bind:this={painter}
+      {map}
+      {atlas}
+      {colorCount}
+      bind:colors
+      onchange={changed}
+      notice={missingNote}
+    />
+  </div>
 
   <!-- Escape and Keep painting both close it without submitting. -->
   <dialog
