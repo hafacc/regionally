@@ -1,5 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
-import { GOOGLE_ID_KEY, googleIdDealt } from "./accounts.ts";
+import {
+  GOOGLE_ID_KEY,
+  googleIdDealt,
+  openAdmin,
+  seedStates,
+} from "./accounts.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
 
@@ -130,6 +135,28 @@ test("nothing is cut off painting on a small phone", async ({ page }) => {
     }
   }
 });
+
+test("on a phone on its side the main map is the largest", async ({ page }) => {
+  await signInDealt(page, 3);
+  await page.evaluate(() =>
+    localStorage.setItem("regionally:local:admins", '["local-user"]'),
+  );
+  await seedStates(page);
+  await page.reload();
+  for (const [width, height] of [...SIDEWAYS, [390, 664]] as const) {
+    await page.setViewportSize({ width, height });
+    if (await page.getByRole("button", { name: "Close admin" }).count())
+      await page.getByRole("button", { name: "Close admin" }).tap();
+    await openAdmin(page);
+    await expect(page.locator("[data-map-image] img").nth(1)).toBeAttached();
+    const widths = await page
+      .locator("[data-map-image]")
+      .evaluateAll((maps) => maps.map((map) => map.clientWidth));
+    const [main, ...others] = widths;
+    expect(main, `${width}x${height}`).toBeGreaterThan(Math.max(...others));
+  }
+});
+
 test("the instructions close by a tap beside them, the button or Escape", async ({
   page,
 }) => {

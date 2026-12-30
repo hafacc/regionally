@@ -188,10 +188,13 @@ test("sign in, paint, submit once, see results, then admin", async ({
   await expect(
     page.getByRole("group", { name: "Near-identical splits" }),
   ).toHaveCount(0);
-  await expect(page.getByRole("group", { name: "Group size by" })).toHaveCount(
+  await expect(page.getByRole("group", { name: "Region size by" })).toHaveCount(
     0,
   );
-  await page.getByRole("button", { name: "2", exact: true }).click();
+  await page
+    .getByRole("group", { name: "Regions" })
+    .getByRole("button", { name: "2", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Best split into 2 regions" }),
   ).toBeVisible();

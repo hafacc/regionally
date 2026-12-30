@@ -84,7 +84,7 @@
 {:else if !atlas || answers === null}
   <!-- Blank until drawn: the splash covers it on a full page load. -->
 {:else if tab === "results"}
-  <ResultsView {atlas} {answers} admin {onready} />
+  <ResultsView drawing={{ kind: "states", atlas }} {answers} admin {onready} />
 {:else if answers.length === 0}
   <p class="text-muted">No answers yet.</p>
 {:else}
