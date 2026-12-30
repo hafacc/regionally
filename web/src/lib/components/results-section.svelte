@@ -1,12 +1,19 @@
 <script lang="ts">
   import { type Atlas, loadAtlas } from "#lib/atlas.ts";
-  import type { StoredAnswer } from "#lib/backend.ts";
+  import type { Account, StoredAnswer } from "#lib/backend.ts";
+  import ConsensusCompare from "#lib/components/consensus-compare.svelte";
+  import OwnMapNote from "#lib/components/own-map-note.svelte";
   import ResultsView from "#lib/components/results-view.svelte";
+  import { readOwnAnswer } from "#lib/drafts.ts";
+  import { STATES_MAP } from "#lib/maps.ts";
   import { backend, session } from "#lib/session.svelte.ts";
 
   let {
+    account,
     onready,
   }: {
+    /** Whose results these are. */
+    account: Account;
     /** Called once its first content is drawn, or has failed to load. */
     onready?: () => void;
   } = $props();
@@ -14,6 +21,7 @@
   let atlas = $state.raw<Atlas | null>(null);
   let answers = $state.raw<StoredAnswer[] | null>(null);
   let failure = $state("");
+  const mine = $derived(readOwnAnswer(account.uid, STATES_MAP));
 
   $effect(() => {
     loadAtlas()
@@ -56,5 +64,10 @@
 {#if failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
 {:else if atlas && answers !== null}
-  <ResultsView drawing={{ kind: "states", atlas }} {answers} {onready} />
+  {#if mine}
+    <ConsensusCompare drawing={{ kind: "states", atlas }} {answers} {mine} />
+  {:else}
+    <OwnMapNote class="max-w-2xl" />
+  {/if}
+  <ResultsView drawing={{ kind: "states", atlas }} {answers} {mine} {onready} />
 {/if}

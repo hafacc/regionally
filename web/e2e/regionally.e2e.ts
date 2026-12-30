@@ -8,6 +8,7 @@ const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
 /** The local backend's one account and its keys, as `local-backend.ts`. */
 const LOCAL_UID = "local-user";
 const DRAFT_KEY = `regionally:draft:${LOCAL_UID}:states`;
+const OWN_ANSWER_KEY = `regionally:answer:${LOCAL_UID}:states`;
 
 function piece(page: Page, index: number) {
   return page.locator(`path[data-index="${index}"]`);
@@ -176,14 +177,33 @@ test("sign in, paint, submit once, see results, then admin", async ({
   await dialog.getByRole("button", { name: "Submit for good" }).click();
 
   // Results, on the same page: the exact method only, with a choice of how
-  // many groups.
+  // many groups, opening on the number of colors dealt.
   await expect(
     page.getByRole("heading", { name: "The consensus regions" }),
   ).toBeVisible();
   await expect(page.getByTestId("answer-count")).toHaveText("From 31 answers");
   await expect(
-    page.getByRole("heading", { name: "Best split into 4 regions" }),
+    page.getByRole("heading", { name: "Best split into 3 regions" }),
   ).toBeVisible();
+  await expect(
+    page
+      .getByRole("group", { name: "Regions" })
+      .getByRole("button", { name: "3", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+
+  // Their own map beside the consensus, in their colors.
+  const compare = page.getByTestId("compare-card");
+  await expect(compare.getByRole("img")).toHaveCount(2);
+  await expect(compare.getByTestId("agreement")).toHaveText(
+    /^Your map agrees with the consensus on \d+ of 50 states\./,
+  );
+  await expect(
+    page.getByText("Colors are only labels. Each split takes"),
+  ).toBeVisible();
+  await page.screenshot({
+    path: `${SCREENSHOTS}/compare-desktop.png`,
+    fullPage: true,
+  });
   await expect(page.getByRole("group", { name: "Method" })).toHaveCount(0);
   await expect(
     page.getByRole("group", { name: "Near-identical splits" }),
@@ -241,6 +261,16 @@ test("sign in, paint, submit once, see results, then admin", async ({
     page.getByRole("heading", { name: "The consensus regions" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Admin" })).toHaveCount(0);
+  await expect(compare.getByTestId("agreement")).toBeVisible();
+
+  // The map is kept only on the device it was painted on: without it, the
+  // results are the consensus alone.
+  await page.evaluate((key) => localStorage.removeItem(key), OWN_ANSWER_KEY);
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Best split into 4 regions" }),
+  ).toBeVisible();
+  await expect(compare).toHaveCount(0);
 
   // An admin gets the admin view: every answer, and the extra controls.
   await page.evaluate((uid) => {
@@ -285,6 +315,51 @@ test("sign in, paint, submit once, see results, then admin", async ({
     page.getByRole("button", { name: "Sign in with Google" }),
   ).toBeVisible();
 });
+
+/** A map with 3 colors, as the device keeps it. */
+const THREE_REGIONS = `3-${"0".repeat(20)}${"1".repeat(20)}${"2".repeat(10)}`;
+
+/**
+ * Sign in as someone who has answered, on this device, with
+ * `THREE_REGIONS`, among the seeded two-camp answers.
+ */
+async function seedAnswered(page: Page): Promise<void> {
+  const seeded = JSON.parse(
+    execFileSync("bun", [
+      fileURLToPath(new URL("camps.ts", import.meta.url)),
+    ]).toString(),
+  );
+  const assignment = THREE_REGIONS.slice(2);
+  await page.goto("/");
+  await page.evaluate(
+    ([answers, ownKey, code]) => {
+      localStorage.setItem("regionally:local:answers", answers);
+      localStorage.setItem(
+        "regionally:local:voters",
+        JSON.stringify(["local-user"]),
+      );
+      localStorage.setItem("regionally:local:account", "local-user");
+      localStorage.setItem(ownKey, code);
+    },
+    [
+      JSON.stringify([
+        ...seeded,
+        {
+          id: String(seeded.length + 1),
+          colorCount: 3,
+          assignment,
+          day: Date.UTC(2026, 10, 30),
+        },
+      ]),
+      OWN_ANSWER_KEY,
+      THREE_REGIONS,
+    ],
+  );
+  await page.reload();
+  await expect(
+    page.getByTestId("compare-card").getByTestId("agreement"),
+  ).toBeVisible();
+}
 
 test("a vote that can't be checked says so instead of asking for another", async ({
   page,
@@ -342,14 +417,49 @@ for (const [which, saved] of [
       page.getByRole("heading", { name: "The consensus regions" }),
     ).toBeVisible();
     if (saved) {
+      await expect(page.getByTestId("agreement")).toHaveText(
+        "Your map matches the consensus on all 50 states.",
+      );
       await expect(page.getByRole("alert")).toHaveCount(0);
     } else {
       await expect(page.getByRole("alert")).toHaveText(
         "This account has already submitted an answer, so this one wasn't saved.",
       );
+      await expect(page.getByTestId("own-map-note")).toBeVisible();
     }
   });
 }
+
+test("someone who answered elsewhere is told why their map isn't here", async ({
+  page,
+}) => {
+  const note = page.getByTestId("own-map-note");
+  const missing =
+    "Answers are saved anonymously, so we can't look up which one is yours. To see your map, open this page in the browser you answered from.";
+  // Every note shown as the page loads, so one that only flashes counts.
+  await page.addInitScript(() => {
+    const notes: string[] = [];
+    Object.assign(window, { notes });
+    new MutationObserver(() => {
+      const text = document
+        .querySelector("[data-testid=own-map-note]")
+        ?.textContent?.trim();
+      if (text) notes.push(text);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const notesShown = () =>
+    page.evaluate(() => (window as unknown as { notes: string[] }).notes);
+  await seedAnswered(page);
+  expect(await notesShown()).toEqual([]);
+
+  await page.evaluate((key) => localStorage.removeItem(key), OWN_ANSWER_KEY);
+  await page.reload();
+  await expect(note).toHaveText(missing);
+  await expect(
+    page.getByRole("heading", { name: /^Best split into/ }),
+  ).toBeVisible();
+  await expect(page.getByTestId("compare-card")).toHaveCount(0);
+});
 
 test("a mouse drag from off the states pans the map", async ({ page }) => {
   await page.goto("/");

@@ -6,6 +6,9 @@ Sign in with Google and you're dealt a number of colors, 2 to 7, fixed by your G
 again. Paint every state and submit, once: each Google account gets one answer, and it's final. Then you see the
 results, and every later visit goes straight to them: for each number of regions up to the most colors any answer used,
 the ways to divide the states that sit closest to all the answers, best first. Pick one to see it on the big map.
+On the device you answered from, your map sits beside the consensus for as many regions as you had colors,
+recolored to match yours as closely as it can, with how many states agree; the results open on that number of regions,
+in your colors.
 Results are only shown to people who have answered, so they can't sway an answer.
 
 Admins also see every answer (as a small map with its number of colors and day) and can switch the results to the
@@ -34,7 +37,7 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun dev:emulated` | the site on the Auth and Firestore emulators, at <http://localhost:3001> (needs Java) |
 | `bun export` | static site into `web/out/` |
 | `bun lint` | svelte-check, tsc and Biome |
-| `bun run test` | unit tests: the analysis, and keeping a painter's map in view |
+| `bun run test` | unit tests: the analysis, keeping a painter's map in view, and comparing maps |
 | `bun rules` | Firestore rules and `set-admin` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
 | `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
@@ -106,6 +109,10 @@ vote landing in between gets the transaction refused as permission denied, not a
 again, up to 12 times, while the account still hasn't voted; 30 people submitting at once on the emulator all get
 through. A signed-in person learns whether they've voted by reading `voters/{their key}`, which never exists and which
 the rules allow only when the key is in `meta/voted`; nobody else's key is shown.
+
+Your own map is also kept in your browser's `localStorage`, under your uid, so the results can set it beside the
+consensus. It never leaves the device. On another device the results show the consensus alone, with a note that answers
+are anonymous and your map is in the browser you answered from.
 
 What this doesn't hide:
 
