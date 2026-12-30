@@ -59,10 +59,11 @@ describe("session", () => {
     signIn(first);
     asked[0].reply({ voted: true, admin: true });
     await settle();
+    session.refused = true;
     expect([session.voted, session.admin]).toEqual([true, true]);
     signIn(second);
     expect([session.voted, session.admin]).toEqual([false, false]);
-    expect(session.ready).toBe(false);
+    expect([session.ready, session.refused]).toEqual([false, false]);
   });
 
   it("ignores a late reply about another account", async () => {

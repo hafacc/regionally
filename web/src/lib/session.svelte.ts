@@ -34,6 +34,8 @@ class Session {
   admin = $state(false);
   /** Whether an admin has the admin view open in place of their own. */
   adminOpen = $state(false);
+  /** Whether an answer was just turned down, since the account already had one. */
+  refused = $state(false);
   /** Why it isn't known whether the account has voted, if that couldn't be read. */
   failure = $state("");
 }
@@ -55,6 +57,7 @@ export async function readStatus(): Promise<void> {
   session.ready = false;
   session.voted = false;
   session.admin = false;
+  session.refused = false;
   session.failure = "";
   let failure = "";
   const status = await (account

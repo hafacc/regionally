@@ -2,7 +2,7 @@
   import { type Atlas, loadAtlas } from "#lib/atlas.ts";
   import type { StoredAnswer } from "#lib/backend.ts";
   import ResultsView from "#lib/components/results-view.svelte";
-  import { backend } from "#lib/session.svelte.ts";
+  import { backend, session } from "#lib/session.svelte.ts";
 
   let {
     onready,
@@ -48,6 +48,11 @@
   </p>
 </section>
 
+{#if session.refused}
+  <p class="text-sm text-danger" role="alert">
+    This account has already submitted an answer, so this one wasn't saved.
+  </p>
+{/if}
 {#if failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
 {:else if atlas && answers !== null}

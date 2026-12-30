@@ -9,6 +9,7 @@
   import { encodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { UNPAINTED } from "#lib/palette.ts";
   import { backend, session } from "#lib/session.svelte.ts";
+  import { submitAnswer } from "#lib/vote.ts";
 
   let {
     account,
@@ -124,19 +125,19 @@
     submitting = true;
     failure = "";
     try {
-      await backend.submit(account, colorCount, encodeAssignment(colors));
-      deleteDraft(account.uid, map);
-      confirming = false;
+      const outcome = await submitAnswer(
+        backend,
+        account,
+        colorCount,
+        encodeAssignment(colors),
+      );
+      if (outcome === "saved") deleteDraft(account.uid, map);
+      session.refused = outcome === "refused";
       session.voted = true;
     } catch (error) {
-      console.warn("submit", error);
-      confirming = false;
-      const status = await backend.status(account).catch(() => null);
-      session.voted = status?.voted ?? false;
-      failure = session.voted
-        ? "This account has already submitted an answer."
-        : submitErrorMessage(error);
+      failure = submitErrorMessage(error);
     } finally {
+      confirming = false;
       submitting = false;
     }
   }
