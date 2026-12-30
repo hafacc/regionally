@@ -34,7 +34,7 @@ class Session {
   admin = $state(false);
   /** Whether an admin has the admin view open in place of their own. */
   adminOpen = $state(false);
-  /** Why the status couldn't be read, if it couldn't. */
+  /** Why it isn't known whether the account has voted, if that couldn't be read. */
   failure = $state("");
 }
 
@@ -46,25 +46,29 @@ export const backend: Backend = chooseBackend();
 
 let started = false;
 
-/** Re-read whether the signed-in account has voted and is an admin. */
-export async function refreshStatus(): Promise<void> {
+/**
+ * Read whether the signed-in account has voted and is an admin, or why that
+ * can't be read. `ready` is off until one is known.
+ */
+export async function readStatus(): Promise<void> {
   const account = session.account;
-  if (!account) {
-    session.voted = false;
-    session.admin = false;
-    return;
-  }
-  try {
-    const status = await backend.status(account);
-    if (session.account?.uid === account.uid) {
-      session.voted = status.voted;
-      session.admin = status.admin;
-      session.failure = "";
-    }
-  } catch (error) {
-    console.warn("status", error);
-    session.failure = "Couldn't reach the server. Reload to try again.";
-  }
+  session.ready = false;
+  session.voted = false;
+  session.admin = false;
+  session.failure = "";
+  let failure = "";
+  const status = await (account
+    ? backend.status(account).catch((error) => {
+        console.warn("status", error);
+        failure = "Couldn't reach the server to check whether you've answered.";
+        return null;
+      })
+    : null);
+  if (session.account?.uid !== account?.uid) return;
+  session.voted = status?.voted ?? false;
+  session.admin = status?.admin ?? false;
+  session.failure = failure;
+  session.ready = true;
 }
 
 /** Start following sign-in. Safe to call more than once. */
@@ -73,9 +77,6 @@ export function startSession(): void {
   started = true;
   backend.watchAccount((account) => {
     session.account = account;
-    session.ready = false;
-    refreshStatus().finally(() => {
-      if (session.account?.uid === account?.uid) session.ready = true;
-    });
+    readStatus();
   });
 }

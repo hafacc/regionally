@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
   import { BASE_PATH } from "#lib/base.ts";
+  import AccountFailure from "#lib/components/account-failure.svelte";
   import AdminView from "#lib/components/admin-view.svelte";
   import Landing from "#lib/components/landing.svelte";
   import PaintView from "#lib/components/paint-view.svelte";
@@ -22,9 +23,11 @@
           ? "landing"
           : session.admin && session.adminOpen
             ? "admin"
-            : session.voted
-              ? "results"
-              : "paint",
+            : session.failure
+              ? "failed"
+              : session.voted
+                ? "results"
+                : "paint",
   );
 
   // The splash covers a full page load, until the first view has drawn its
@@ -38,6 +41,7 @@
   const TITLES = {
     landing: SITE_TITLE,
     loading: SITE_TITLE,
+    failed: SITE_TITLE,
     admin: "Admin | Regionally",
     results: "Results | Regionally",
     paint: "Paint the states | Regionally",
@@ -72,10 +76,14 @@
   <!-- Blank until drawn: the splash covers it on a full page load. -->
 {:else if view === "admin"}
   <AdminView {onready} />
-{:else if view === "results"}
-  <ResultsSection {onready} />
-{:else}
-  {#key session.account?.uid}
-    <PaintView {onready} />
+{:else if view === "failed"}
+  <AccountFailure {onready} />
+{:else if session.account}
+  {#key session.account.uid}
+    {#if view === "results"}
+      <ResultsSection {onready} />
+    {:else}
+      <PaintView account={session.account} {onready} />
+    {/if}
   {/key}
 {/if}
