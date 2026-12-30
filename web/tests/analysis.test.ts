@@ -2,9 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { SummaryScorer } from "../src/lib/analysis/cheap";
 import { seededRandom } from "../src/lib/analysis/random";
 import {
-  analyzeMap,
   MAX_LISTED_WAYS,
   type MethodResult,
+  Weighting,
 } from "../src/lib/analysis/run";
 import {
   answerHash,
@@ -279,18 +279,15 @@ describe.each([
       east,
       seededRandom(west * 7 + map.pieceIds.length),
     );
-    const weights = Object.fromEntries(
-      WEIGHT_KIND_IDS.map((kind) => [kind, pieceWeights(map.pieceIds, kind)]),
-    ) as Record<WeightKind, Float64Array>;
-    const output = analyzeMap({
-      mapId: map.id,
-      weights,
-      summaries: summariesFor(map, answers),
-      sample: answers,
-      groupCounts: [2],
-      weightKinds: ["count"],
-    });
-    const [{ exact, cheap }] = output.results.count ?? [];
+    const weighting = new Weighting(
+      map.id,
+      "count",
+      pieceWeights(map.pieceIds, "count"),
+      summariesFor(map, answers).count,
+      answers,
+    );
+    const cheap = weighting.cheap(2);
+    const exact = weighting.exact(2, cheap.ways);
     const cuts: Record<Camp, Int8Array> = {
       west: campCut(map, "west"),
       east: campCut(map, "east"),
@@ -362,13 +359,13 @@ describe.each([
         ).toBeLessThanOrEqual(near);
       });
 
-      it(`${name}: puts the bigger camp's cut ahead of the other's`, () => {
-        if (west > east) {
+      if (west > east) {
+        it(`${name}: puts the bigger camp's cut ahead of the other's`, () => {
           expect(lossNear(result, cuts.west)).toBeLessThan(
             lossNear(result, cuts.east),
           );
-        }
-      });
+        });
+      }
 
       it(`${name}: never blends the two cuts`, () => {
         for (const way of result.ways) {

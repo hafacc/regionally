@@ -38,7 +38,6 @@
   --color-pending-soft: #f6ead6;
 
   --color-danger: #b42318;
-  --color-danger-soft: rgba(180, 35, 24, 0.1);
 
   --color-unpainted: #d3dad7;
   --color-flash: #15212b;
@@ -81,7 +80,6 @@
     --color-pending-soft: rgba(227, 178, 90, 0.15);
 
     --color-danger: #f08080;
-    --color-danger-soft: rgba(240, 128, 128, 0.14);
 
     --color-unpainted: #34434b;
     --color-flash: #e6ecea;

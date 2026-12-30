@@ -1,14 +1,10 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { type Atlas, loadAtlas, shapesFor } from "#lib/atlas.ts";
+  import { colorCountFor } from "#lib/backend.ts";
   import Button from "#lib/components/button.svelte";
   import Painter from "#lib/components/painter.svelte";
-  import {
-    dealtColors,
-    deleteDraft,
-    readDraft,
-    writeDraft,
-  } from "#lib/drafts.ts";
+  import { deleteDraft, readDraft, writeDraft } from "#lib/drafts.ts";
   import { submitErrorMessage } from "#lib/firestore-backend.ts";
   import { encodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { UNPAINTED } from "#lib/palette.ts";
@@ -54,7 +50,7 @@
     if (session.account && loadingFor !== session.account.uid) {
       const { uid, googleId } = session.account;
       loadingFor = uid;
-      dealtColors(googleId).then((dealt) => {
+      colorCountFor(googleId).then((dealt) => {
         if (loadingFor !== uid) return;
         colorCount = dealt;
         colors =

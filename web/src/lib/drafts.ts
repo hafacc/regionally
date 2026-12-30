@@ -1,24 +1,8 @@
-import { colorCountFor } from "./backend";
 import type { MapInfo } from "./maps";
 import { UNPAINTED } from "./palette";
 
 function draftKey(uid: string, map: MapInfo): string {
   return `regionally:draft:${uid}:${map.id}`;
-}
-
-/**
- * Whether each person is dealt their own number of colors, fixed by their
- * Google account; when off, everyone gets `DEFAULT_COLOR_COUNT`. The rules check the
- * dealt number, so turning this off needs their `validRecord` changed too.
- */
-export const DEAL_RANDOM_COLORS = true;
-
-/** The number of colors everyone gets when `DEAL_RANDOM_COLORS` is off. */
-export const DEFAULT_COLOR_COUNT = 4;
-
-/** The number of colors the Google account `googleId` is dealt. */
-export async function dealtColors(googleId: string): Promise<number> {
-  return DEAL_RANDOM_COLORS ? colorCountFor(googleId) : DEFAULT_COLOR_COUNT;
 }
 
 /**
