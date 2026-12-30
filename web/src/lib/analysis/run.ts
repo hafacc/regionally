@@ -48,6 +48,9 @@ function exactSettings(settings: SearchSettings): SearchSettings {
   };
 }
 
+/** Most of the cheap method's ways the exact search also starts from. */
+const EXACT_SEEDS = 8;
+
 /** A seed for one part of a run, the same every time for the same part. */
 export function partSeed(...parts: (string | number)[]): number {
   return hash53(parts.join("/")) % 4294967296;
@@ -121,17 +124,27 @@ export class Weighting {
     readonly weightKind: WeightKind,
     /** Weight per piece. */
     readonly weights: Float64Array,
-    /** The pair summary of every answer. */
-    readonly summary: PairSummary,
+    summary: PairSummary,
     /** The exact method's answers: the hashed sample, lowest hash first. */
     readonly sample: readonly Int8Array[],
-    settings?: Partial<SearchSettings>,
+    settings: Partial<SearchSettings> = {},
   ) {
     const built = positionsFor(summary, weights);
     this.matrix = built.matrix;
     this.pieceShares = built.pieceShares;
     this.positions = built.positions;
     this.settings = { ...defaultSearchSettings(), ...settings };
+  }
+
+  /** The starts and jumps `cheap` tries. */
+  get cheapTries(): number {
+    return this.settings.restarts + this.settings.jumps;
+  }
+
+  /** The most starts and jumps `exact` tries. */
+  get exactTries(): number {
+    const { restarts, jumps } = exactSettings(this.settings);
+    return EXACT_SEEDS + restarts + jumps;
   }
 
   /** The sample indexed for the exact scorer. */
@@ -143,8 +156,11 @@ export class Weighting {
     return this.prepared;
   }
 
-  /** The cheap method's ways into `groupCount` groups. */
-  cheap(groupCount: number): MethodResult {
+  /**
+   * The cheap method's ways into `groupCount` groups. `onTried` is called
+   * after each start and jump.
+   */
+  cheap(groupCount: number, onTried?: () => void): MethodResult {
     const scorer = new SummaryScorer(this.matrix, this.pieceShares, groupCount);
     const ways = searchWays(
       scorer,
@@ -152,15 +168,22 @@ export class Weighting {
       this.pieceShares,
       seededRandom(partSeed(this.mapId, this.weightKind, groupCount, "cheap")),
       this.settings,
+      [],
+      onTried,
     );
     return finish(ways, groupCount);
   }
 
   /**
    * The exact method's ways into `groupCount` groups; its search
-   * also starts from `seeds`, the cheap method's best ways.
+   * also starts from `seeds`, the cheap method's best ways. `onTried` is as
+   * for `cheap`.
    */
-  exact(groupCount: number, seeds: readonly Way[]): MethodResult {
+  exact(
+    groupCount: number,
+    seeds: readonly Way[],
+    onTried?: () => void,
+  ): MethodResult {
     const scorer = new ExactScorer(this.problem(), groupCount);
     const ways = searchWays(
       scorer,
@@ -168,7 +191,8 @@ export class Weighting {
       this.pieceShares,
       seededRandom(partSeed(this.mapId, this.weightKind, groupCount, "exact")),
       exactSettings(this.settings),
-      seeds.slice(0, 8).map((way) => way.labels),
+      seeds.slice(0, EXACT_SEEDS).map((way) => way.labels),
+      onTried,
     );
     return finish(ways, groupCount);
   }

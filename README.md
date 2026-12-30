@@ -11,6 +11,9 @@ Results are only shown to people who have answered, so they can't sway an answer
 Admins also see every answer (as a small map with its number of colors and day) and can switch the results to the
 fast method and weight groups by land area or population.
 
+A bar shows how far along a map is that takes more than a moment to work out; the map before it stays up, faded, until
+the new one is final.
+
 ## Running it
 
 ```sh

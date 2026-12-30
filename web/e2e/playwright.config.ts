@@ -21,7 +21,7 @@ export default defineConfig({
   projects: [
     {
       name: "desktop",
-      testMatch: "regionally.e2e.ts",
+      testMatch: ["regionally.e2e.ts", "maps.e2e.ts"],
       use: { viewport: { width: 1280, height: 900 } },
     },
     {

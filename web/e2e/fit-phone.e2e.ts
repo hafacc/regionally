@@ -130,7 +130,6 @@ test("nothing is cut off painting on a small phone", async ({ page }) => {
     }
   }
 });
-
 test("the instructions close by a tap beside them, the button or Escape", async ({
   page,
 }) => {
