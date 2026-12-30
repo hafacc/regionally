@@ -251,7 +251,6 @@ test("sign in, paint, submit once, see results, then admin", async ({
   await expect(
     page.getByRole("heading", { name: "Best split into 4 regions" }),
   ).toBeVisible();
-  await expect(page.getByTestId("shown-loss")).toBeVisible();
   // Grouping near-identical splits never adds cards.
   const cards = page.getByTestId("ways").getByRole("button");
   await page.getByRole("button", { name: "Exact" }).click();
@@ -265,6 +264,8 @@ test("sign in, paint, submit once, see results, then admin", async ({
     path: `${SCREENSHOTS}/admin-grouped-desktop.png`,
     fullPage: true,
   });
+  // No score is shown.
+  await expect(page.locator("main")).not.toContainText(/loss|bits|0\.\d/i);
   await page.getByRole("button", { name: "All answers" }).click();
   const submissions = page.getByTestId("submissions").locator("li");
   await expect(submissions).toHaveCount(31);
