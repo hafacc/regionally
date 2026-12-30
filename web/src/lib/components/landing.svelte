@@ -155,7 +155,7 @@
         label="The Census Bureau's four regions: West, Northeast, Midwest and South"
       />
     {:else}
-      <div class="aspect-[975/610] w-full rounded-2xl bg-surface-muted"></div>
+      <div class="aspect-[1025/605] w-full rounded-2xl bg-surface-muted"></div>
     {/if}
     <figcaption class="text-sm text-muted">
       Example: the Census Bureau's four regions.

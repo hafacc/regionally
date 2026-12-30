@@ -30,9 +30,12 @@ export interface Atlas {
   nationBorder: string;
 }
 
-/** Size of the projected US the atlas draws into. */
+/**
+ * The part of the projected plane every map shows: all the land, out to the
+ * last of the Aleutians, with a hair around it for the coast's line.
+ */
 export const US_VIEW_BOX: readonly [number, number, number, number] = [
-  0, 0, 975, 610,
+  -63, 7, 1025, 605,
 ];
 
 let cached: Promise<Atlas> | null = null;

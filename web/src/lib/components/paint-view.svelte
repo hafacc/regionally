@@ -176,11 +176,12 @@
           How to paint
         </summary>
         <p>
-          Pick a color, then tap or drag over states. Pinch or use Move to get
-          around. Paint every state, and use every color. Colors are only
-          labels: what counts is which states share one, not which color they
-          get. Regions don't have to touch. You can change anything until you
-          submit. After that, it's final.
+          Pick a color, then tap or drag over states. Zoom in to reach small
+          ones, then drag from off the states or use Move to get around. Paint
+          every state, and use every color. Colors are only labels: what counts
+          is which states share one, not which color they get. Regions don't
+          have to touch. You can change anything until you submit. After that,
+          it's final.
         </p>
       </details>
       <Button

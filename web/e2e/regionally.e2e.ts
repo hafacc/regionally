@@ -347,3 +347,73 @@ for (const [which, saved] of [
     }
   });
 }
+
+test("a mouse drag from off the states pans the map", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(
+    ([idKey, googleId]) => localStorage.setItem(idKey, googleId),
+    [GOOGLE_ID_KEY, googleIdDealt(3)],
+  );
+  await page.getByRole("button", { name: "Sign in with Google" }).click();
+  const map = page.locator("svg[role=application]");
+  await expect(map).toBeVisible();
+  const box = await map.boundingBox();
+  if (!box) throw new Error("no map");
+  const at = (x: number, y: number): [number, number] => [
+    box.x + box.width * x,
+    box.y + box.height * y,
+  ];
+  const viewBox = async (): Promise<number[]> =>
+    ((await map.getAttribute("viewBox")) ?? "").split(" ").map(Number);
+  // In the Gulf of Mexico.
+  const seaAt = async (): Promise<[number, number]> => {
+    const [left, top, width] = await viewBox();
+    const scale = box.width / width;
+    return [box.x + (660 - left) * scale, box.y + (535 - top) * scale];
+  };
+  const dragFromSea = async (): Promise<void> => {
+    const [seaX, seaY] = await seaAt();
+    expect(
+      await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x, y)?.hasAttribute("data-index"),
+        [seaX, seaY],
+      ),
+    ).toBe(false);
+    await page.mouse.move(seaX, seaY);
+    await page.mouse.down();
+    await page.mouse.move(seaX, seaY - 200, { steps: 12 });
+    await page.mouse.up();
+  };
+
+  // The whole map has nowhere to go.
+  await expect(map).toHaveClass(/cursor-crosshair/);
+  const home = await viewBox();
+  await dragFromSea();
+  await expect(map).toHaveClass(/cursor-default/);
+  expect(await viewBox()).toEqual(home);
+
+  // Closer, a drag up across the states moves the map instead of painting,
+  // as far as the map goes.
+  await page.mouse.move(...at(0.5, 0.5));
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await viewBox())[2]).toBeLessThan(home[2]);
+  const [zoomedX, zoomedY, zoomedWidth] = await viewBox();
+  await dragFromSea();
+  await expect(map).toHaveClass(/cursor-grab/);
+  const [movedX, movedY, movedWidth, movedHeight] = await viewBox();
+  expect(movedY).toBeGreaterThan(zoomedY);
+  expect(movedY + movedHeight).toBeCloseTo(home[1] + home[3]);
+  expect(movedX).toBeCloseTo(zoomedX);
+  expect(movedWidth).toBeCloseTo(zoomedWidth);
+  await expect(page.getByTestId("painted")).toHaveText("0/50");
+
+  // A drag that starts on a state still paints.
+  await page.getByRole("button", { name: "Fit" }).click();
+  await page.mouse.move(...at(0.5, 0.5));
+  await expect(map).toHaveClass(/cursor-crosshair/);
+  await page.mouse.down();
+  await page.mouse.move(...at(0.6, 0.5), { steps: 12 });
+  await page.mouse.up();
+  await expect(page.getByTestId("painted")).not.toHaveText("0/50");
+  expect((await viewBox())[1]).toBeCloseTo(home[1]);
+});
