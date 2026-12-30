@@ -3,11 +3,14 @@
   import { type Atlas, loadAtlas, shapesFor } from "#lib/atlas.ts";
   import { type Account, colorCountFor } from "#lib/backend.ts";
   import Button from "#lib/components/button.svelte";
+  import HelpButton from "#lib/components/help-button.svelte";
+  import HelpPanel from "#lib/components/help-panel.svelte";
   import Painter from "#lib/components/painter.svelte";
   import { deleteDraft, readDraft, writeDraft } from "#lib/drafts.ts";
   import { submitErrorMessage } from "#lib/firestore-backend.ts";
   import { encodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { UNPAINTED } from "#lib/palette.ts";
+  import { phoneOnSide } from "#lib/screen.ts";
   import { backend, session } from "#lib/session.svelte.ts";
   import { submitAnswer } from "#lib/vote.ts";
 
@@ -22,6 +25,8 @@
   } = $props();
 
   const map = STATES_MAP;
+  const FINAL =
+    "You can change anything until you submit. After that, it's final.";
 
   let atlas = $state.raw<Atlas | null>(null);
   let colorCount = $state(0);
@@ -33,6 +38,8 @@
   let painter: ReturnType<typeof Painter> | undefined = $state();
   // Set when Submit is pressed with states unpainted; cleared once all are.
   let missingNote = $state("");
+  // Whether the instructions are open over the map.
+  let helpOpen = $state(false);
   // Whether what to start from is known: a draft or nothing.
   let started = $state(false);
 
@@ -147,12 +154,13 @@
   <p class="text-sm text-danger" role="alert">{failure}</p>
 {:else if atlas && started}
   <div
-    class="flex flex-col gap-3 sm:gap-4 phone:min-h-0 phone:flex-1"
+    class="flex flex-1 flex-col gap-3 sm:gap-4 phone:min-h-0 short:gap-0"
     data-paint-app
   >
     <!-- On a phone the title takes the first line, and Submit sits beside the
-       folded instructions; wider, Submit sits beside the title and text. On a
-       phone on its side, the title gives its line to the map. -->
+       button for the instructions; wider, Submit sits beside the title and text. On a
+       phone on its side, the title gives its line to the map, and Submit and
+       the instructions go to the rail beside it. -->
     <section
       class="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1"
     >
@@ -166,38 +174,17 @@
       >
         Pick a color, then tap or drag over states. Paint every state, and use
         every color. Colors are only labels: what counts is which states share
-        one, not which color they get. Regions don't have to touch. You can
-        change anything until you submit. After that, it's final.
+        one, not which color they get. Regions don't have to touch.
+        {FINAL}
       </p>
-      <details
-        class="col-start-1 self-start text-sm text-muted sm:hidden short:block"
-      >
-        <summary class="cursor-pointer py-2 font-semibold text-accent">
-          How to paint
-        </summary>
-        <p>
-          Pick a color, then tap or drag over states. Zoom in to reach small
-          ones, then drag from off the states or use Move to get around. Paint
-          every state, and use every color. Colors are only labels: what counts
-          is which states share one, not which color they get. Regions don't
-          have to touch. You can change anything until you submit. After that,
-          it's final.
-        </p>
-      </details>
-      <Button
-        class="col-start-2 row-start-2 self-start max-sm:h-10 max-sm:px-4 sm:row-span-2 sm:row-start-1 sm:self-center"
-        disabled={submitting}
-        onclick={pressSubmit}
-      >
-        Submit
-        <span class="font-normal tabular-nums opacity-80" data-testid="painted"
-          >{painted}/{colors.length}</span
-        >
-      </Button>
+      {#if !phoneOnSide.current}
+        {@render howTo()}
+        {@render submitButton()}
+      {/if}
     </section>
 
     {#if failure}
-      <p class="text-sm text-danger" role="alert">{failure}</p>
+      <p class="text-sm text-danger short:mb-2" role="alert">{failure}</p>
     {/if}
 
     <Painter
@@ -208,7 +195,17 @@
       bind:colors
       onchange={changed}
       notice={missingNote}
-    />
+    >
+      {#snippet actions()}
+        {@render submitButton()}
+      {/snippet}
+      {#snippet help()}
+        {@render howTo()}
+      {/snippet}
+      {#snippet helpText()}
+        {@render howToText()}
+      {/snippet}
+    </Painter>
   </div>
 
   <!-- Escape and Keep painting both close it without submitting. -->
@@ -239,3 +236,32 @@
     </div>
   </dialog>
 {/if}
+
+{#snippet howTo()}
+  <HelpButton bind:open={helpOpen} title="How to paint" />
+{/snippet}
+
+{#snippet howToText()}
+  <HelpPanel bind:open={helpOpen} title="How to paint">
+    <p>
+      Pick a color, then tap or drag over states. Zoom in to reach small ones,
+      then drag from off the states or use Move to get around. Paint every
+      state, and use every color. Colors are only labels: what counts is which
+      states share one, not which color they get. Regions don't have to touch.
+      {FINAL}
+    </p>
+  </HelpPanel>
+{/snippet}
+
+{#snippet submitButton()}
+  <Button
+    class="col-start-2 row-start-2 self-start max-sm:h-10 max-sm:px-4 sm:row-span-2 sm:row-start-1 sm:self-center short:h-10 short:w-full short:shrink-0 short:px-3"
+    disabled={submitting}
+    onclick={pressSubmit}
+  >
+    Submit
+    <span class="font-normal tabular-nums opacity-80" data-testid="painted"
+      >{painted}/{colors.length}</span
+    >
+  </Button>
+{/snippet}

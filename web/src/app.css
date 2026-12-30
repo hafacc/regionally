@@ -2,16 +2,25 @@
 
 /* A phone held either way: narrow, or a touch screen too short for the page
    around the map. The paint view fills the screen there. */
-@custom-variant phone {
-  @media (max-width: 639px) {
-    @slot;
-  }
-  @media (pointer: coarse) and (max-height: 500px) {
-    @slot;
-  }
-}
-/* A phone on its side, where every row above the map costs map. */
-@custom-variant short (@media (pointer: coarse) and (max-height: 500px));
+@custom-variant phone (
+  @media (max-width: 639px) or ((pointer: coarse) and (max-height: 500px))
+);
+/* A phone on its side, where every row above the map costs map. A narrow
+   window closer to square, as when two apps share a screen, has too little
+   width for controls beside the map. */
+@custom-variant short (
+  @media (pointer: coarse) and (max-height: 500px) and (
+      (min-width: 640px) or (min-aspect-ratio: 4 / 3)
+    )
+);
+/* A phone held upright, or a window as narrow. */
+@custom-variant upright (
+  @media (max-width: 639px) and (
+      not (
+        (pointer: coarse) and (max-height: 500px) and (min-aspect-ratio: 4 / 3)
+      )
+    )
+);
 
 /* Semantic tokens: components name a role (surface, muted, accent), never a
    raw color, so dark mode is this file alone. Cool survey-map paper, slate
