@@ -282,7 +282,8 @@ export function alignTo(
  * starts read off the positions (and any `extraStarts`), then from ways
  * already found try large jumps (`ballSwap`, which at its smallest moves a
  * single piece) and polish where they land. Each grouping is kept once,
- * however its groups are named. Lowest loss first.
+ * however its groups are named. Lowest loss first. `onTried` is called after
+ * each start and jump.
  */
 export function searchWays(
   scorer: Scorer,
@@ -291,6 +292,7 @@ export function searchWays(
   random: Random,
   settings: SearchSettings,
   extraStarts: readonly ArrayLike<number>[] = [],
+  onTried: () => void = () => {},
 ): Way[] {
   const groupCount = scorer.groupCount;
   const ways: Way[] = [];
@@ -303,6 +305,7 @@ export function searchWays(
       (way) => groupingDistance(way.labels, labels, groupCount) === 0,
     );
     if (!seen) ways.push({ labels, loss });
+    onTried();
   };
   for (const start of extraStarts) consider(start);
   for (let restart = 0; restart < settings.restarts; restart++) {

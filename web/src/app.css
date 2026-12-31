@@ -151,7 +151,27 @@
   }
 }
 
+/* Work of unknown length: the strip runs across the bar and starts again. */
+.progress-slide {
+  animation: progress-slide 1.6s ease-in-out infinite;
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .progress-slide {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+
   .flash-unpainted {
     animation: hold-unpainted 2.4s linear 1;
   }
