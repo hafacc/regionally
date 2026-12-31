@@ -14,10 +14,11 @@
   let {
     map,
     atlas,
-    colorCount,
+    colorCount = $bindable(),
     colors = $bindable(),
     onchange,
     notice = "",
+    regions,
     actions,
     help,
     helpText,
@@ -26,7 +27,7 @@
     map: MapInfo;
     /** Projected shapes. */
     atlas: Atlas;
-    /** How many colors the person was dealt. */
+    /** How many colors to paint with. */
     colorCount: number;
     /** Color per state, `UNPAINTED` where none. */
     colors: number[];
@@ -34,6 +35,8 @@
     onchange: () => void;
     /** A message shown over the top of the map, if not empty. */
     notice?: string;
+    /** The number of regions, where it's theirs to pick, on a phone on its side. */
+    regions?: Snippet;
     /** Shown above the tools on a phone on its side, where nothing sits above the map. */
     actions?: Snippet;
     /** Shown after the colors on a phone on its side. */
@@ -65,8 +68,11 @@
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   let svg: SVGSVGElement | undefined = $state();
 
-  // One entry per stroke: the colors it overwrote, to put back on undo.
-  let history = $state.raw<Map<number, number>[]>([]);
+  // The colors each change overwrote, to put back on undo, and how many there
+  // were to paint with if the change was of that.
+  let history = $state.raw<
+    { overwrote: Map<number, number>; colorCount?: number }[]
+  >([]);
   let stroke: Map<number, number> | null = null;
   let lastPoint: { x: number; y: number } | null = null;
   // The state named before the current stroke, named again if a pinch takes
@@ -128,7 +134,7 @@
 
   function endStroke(): void {
     if (stroke && stroke.size > 0) {
-      history = [...history, stroke];
+      history = [...history, { overwrote: stroke }];
       onchange();
       announcement = describeStroke([...stroke.keys()]);
     }
@@ -215,10 +221,28 @@
     endStroke();
   }
 
+  /** Paint with another number of colors, clearing what has a color past it. */
+  export function changeCount(count: number): void {
+    const overwrote = new Map<number, number>();
+    colors.forEach((color, index) => {
+      if (color < count) return;
+      overwrote.set(index, color);
+      colors[index] = UNPAINTED;
+    });
+    history = [...history, { overwrote, colorCount }];
+    colorCount = count;
+    announcement =
+      overwrote.size === 0
+        ? `Now ${count} colors`
+        : describeStroke([...overwrote.keys()]);
+    onchange();
+  }
+
   function undo(): void {
     const last = history.at(-1);
     if (!last) return;
-    for (const [index, color] of last) colors[index] = color;
+    for (const [index, color] of last.overwrote) colors[index] = color;
+    colorCount = last.colorCount ?? colorCount;
     history = history.slice(0, -1);
     onchange();
   }
@@ -248,6 +272,7 @@
   nameInRail
   {notice}
   {announcement}
+  {regions}
   {actions}
   {help}
   {helpText}

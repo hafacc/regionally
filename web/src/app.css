@@ -21,6 +21,8 @@
       )
     )
 );
+/* An upright phone so small that a map being painted needs the title's line. */
+@custom-variant cramped (@media (max-width: 639px) and (max-height: 599px));
 
 /* Semantic tokens: components name a role (surface, muted, accent), never a
    raw color, so dark mode is this file alone. Cool survey-map paper, slate

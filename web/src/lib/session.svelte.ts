@@ -32,7 +32,7 @@ class Session {
   voted = $state(false);
   /** Whether the account is an admin. */
   admin = $state(false);
-  /** Whether an admin has the admin view open in place of their own. */
+  /** Whether an admin has the admin page open in place of their own. */
   adminOpen = $state(false);
   /** Whether an answer was just turned down, since the account already had one. */
   refused = $state(false);

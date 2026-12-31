@@ -151,7 +151,7 @@ export function utcDay(millis: number): number {
 }
 
 /** Whether a stored painting is one the painter could have made. */
-function paintingFits(assignment: string): boolean {
+export function paintingFits(assignment: string): boolean {
   return (
     /^[0-6]+$/.test(assignment) &&
     assignment.length === STATES_MAP.pieceIds.length

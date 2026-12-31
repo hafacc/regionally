@@ -17,8 +17,16 @@ The code is the states' colors, in sorted-FIPS order, read as one number in base
 URL-safe base64: 9 characters for 2 colors, then 14, 17, 20, 22, and 24 for 7. Its length says how many colors there are.
 Results are only shown to people who have answered, so they can't sway an answer.
 
-Admins also see every answer (as a small map with its number of colors and day) and can switch the results to the
-fast method and weight groups by land area or population.
+An **Admin** button in the header, for admins alone, opens the admin page. It shows every answer (as a small map with its
+number of colors and day) and the results, with more options: the fast method, region sizes by land area or
+population, and near-identical splits grouped. Nothing else on the site mentions it.
+
+**Paint a test** on the admin page adds an answer of the admin's: **Submit test** counts the painting as one more answer
+and shows it beside the results. A test starts with the account's number of colors, and the admin can pick another, 2 to
+7; going down clears what had the colors dropped, which Undo takes back. **Test counts as** makes it weigh as much as up
+to 500 such answers, to see how the results would change with more like it. A test is never sent anywhere. It is kept in
+the browser, until it is repainted or removed, and it is apart from the admin's own answer, which they give on the site
+as anyone does.
 
 A bar shows how far along a map is that takes more than a moment to work out; the map before it stays up, faded, until
 the new one is final.
@@ -33,7 +41,7 @@ bun dev        # http://localhost:3000
 
 `bun dev` never touches the real project: it keeps everything in the browser. "Sign in with Google" signs in a
 pretend local account, answers go to `localStorage`, and a red "Saved in this browser only" tag shows in the corner.
-To try the admin view there, run `localStorage.setItem("regionally:local:admins", '["local-user"]')` in the console
+To try the admin page there, run `localStorage.setItem("regionally:local:admins", '["local-user"]')` in the console
 and reload. `bun dev:emulated` runs the real code against the Auth and Firestore emulators instead. `bun export`
 writes the static site, which talks to the `regionally-hafa` project, to `web/out/`.
 
@@ -43,9 +51,9 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun dev:emulated` | the site on the Auth and Firestore emulators, at <http://localhost:3001> (needs Java) |
 | `bun export` | static site into `web/out/` |
 | `bun lint` | svelte-check, tsc and Biome |
-| `bun run test` | unit tests: the analysis, keeping a painter's map in view, and share links |
+| `bun run test` | unit tests: the analysis, keeping a painter's map in view, share links, and tests kept on the device |
 | `bun rules` | Firestore rules, `set-admin` and `restore-own-answers` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
-| `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones |
+| `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones, the admin page's test, and nothing of it for anyone else |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
 | `bun restore-own-answers` | tie the answers given before sharing to their accounts (`--write` to write); see below |
 | `bun bench 64 256 1024` | time the analysis against the number of answers |

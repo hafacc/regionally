@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { SummaryScorer } from "../src/lib/analysis/cheap";
+import { Engine } from "../src/lib/analysis/engine";
 import { seededRandom } from "../src/lib/analysis/random";
 import {
   MAX_LISTED_WAYS,
@@ -8,6 +9,8 @@ import {
 } from "../src/lib/analysis/run";
 import {
   answerHash,
+  countInSample,
+  EXACT_SAMPLE_SIZE,
   type SampleEntry,
   updateSample,
 } from "../src/lib/analysis/sample";
@@ -21,6 +24,7 @@ import {
 } from "../src/lib/analysis/summary";
 import { groupTies, MAX_TIE_DISTANCE } from "../src/lib/analysis/ties";
 import {
+  encodeAssignment,
   type MapInfo,
   pieceWeights,
   STATES_MAP,
@@ -279,13 +283,13 @@ describe.each([
       east,
       seededRandom(west * 7 + map.pieceIds.length),
     );
-    const weighting = new Weighting(
-      map.id,
-      "count",
-      pieceWeights(map.pieceIds, "count"),
-      summariesFor(map, answers).count,
-      answers,
-    );
+    const weighting = new Weighting({
+      mapId: map.id,
+      weightKind: "count",
+      weights: pieceWeights(map.pieceIds, "count"),
+      summary: summariesFor(map, answers).count,
+      sample: answers,
+    });
     const cheap = weighting.cheap(2);
     const exact = weighting.exact(2, cheap.ways);
     const cuts: Record<Camp, Int8Array> = {
@@ -432,5 +436,97 @@ describe("groupTies", () => {
       2,
     );
     expect(groups.map(({ ties }) => ties.length)).toEqual([0, 0]);
+  });
+});
+
+describe("a test counted several times", () => {
+  /** Two camps' answers, and a test cut along a line of its own. */
+  function withTest(copies: number | null, countsAs: number) {
+    const answers = twoCamps(STATES_MAP, 7, 4, seededRandom(21)).map(
+      (labels, index) => ({
+        id: String(index + 1),
+        assignment: encodeAssignment(labels),
+      }),
+    );
+    const assignment = encodeAssignment(
+      Int8Array.from(centroids(STATES_MAP), ([, y]) => (y > 330 ? 1 : 0)),
+    );
+    return copies === null
+      ? [...answers, { id: "test", assignment, countsAs }]
+      : [
+          ...answers,
+          ...Array.from({ length: copies }, (_, copy) => ({
+            id: `copy-${copy}`,
+            assignment,
+          })),
+        ];
+  }
+
+  for (const method of ["exact", "cheap"] as const) {
+    it(`gives the splits that many copies give (${method})`, () => {
+      const options = {
+        mapId: "states",
+        weightKind: "area",
+        groupCount: 3,
+        method,
+        groupTies: true,
+      } as const;
+      const counted = new Engine().compute(STATES_MAP, {
+        ...options,
+        answers: withTest(null, 6),
+      });
+      const copied = new Engine().compute(STATES_MAP, {
+        ...options,
+        answers: withTest(6, 1),
+      });
+      expect(counted?.answerCount).toBe(12);
+      expect(copied?.answerCount).toBe(17);
+      expect(counted?.ways.length).toBeGreaterThan(0);
+      expect(counted?.ways.map(({ labels }) => labels)).toEqual(
+        copied?.ways.map(({ labels }) => labels) ?? [],
+      );
+      counted?.ways.forEach(({ loss }, way) => {
+        expect(loss).toBeCloseTo(copied?.ways[way].loss ?? -1, 9);
+      });
+      expect(counted?.ties?.map(({ leader }) => leader)).toEqual(
+        copied?.ties?.map(({ leader }) => leader) ?? [],
+      );
+    }, 120_000);
+  }
+
+  it("keeps its share of the whole when only some answers are read", () => {
+    expect(countInSample(100, 1023, 1023)).toBe(100);
+    expect(countInSample(100, 1023, 4092)).toBe(25);
+    expect(countInSample(10, 0, 0)).toBe(10);
+    // Every answer agrees but the test, which outweighs them all.
+    const labels = Int8Array.from(centroids(STATES_MAP), ([x]) =>
+      x < 500 ? 0 : 1,
+    );
+    const test = Int8Array.from(centroids(STATES_MAP), ([, y]) =>
+      y < 330 ? 0 : 1,
+    );
+    const answers = Array.from({ length: 1500 }, (_, index) => ({
+      id: String(index + 1),
+      assignment: encodeAssignment(labels),
+    }));
+    for (const [countsAs, expected] of [
+      [1000, labels],
+      [2000, test],
+    ] as const) {
+      const result = new Engine().compute(STATES_MAP, {
+        mapId: "states",
+        weightKind: "count",
+        groupCount: 2,
+        method: "exact",
+        answers: [
+          ...answers,
+          { id: "test", assignment: encodeAssignment(test), countsAs },
+        ],
+      });
+      expect(result?.sampleSize).toBe(EXACT_SAMPLE_SIZE);
+      expect(groupingDistance(result?.ways[0].labels ?? [], expected, 2)).toBe(
+        0,
+      );
+    }
   });
 });

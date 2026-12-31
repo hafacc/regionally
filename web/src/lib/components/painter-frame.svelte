@@ -17,6 +17,7 @@
     announcement,
     map,
     tools,
+    regions,
     actions,
     help,
     helpText,
@@ -43,6 +44,8 @@
     map: Snippet;
     /** The painter's tools. */
     tools: Snippet;
+    /** The number of regions, where it's theirs to pick, on a phone on its side. */
+    regions?: Snippet;
     /** Shown above the tools on a phone on its side, where nothing sits above the map. */
     actions?: Snippet;
     /** Shown after the colors on a phone on its side. */
@@ -62,6 +65,9 @@
   class="flex flex-1 flex-col gap-2.5 phone:min-h-0 short:grid short:grid-cols-[auto_minmax(0,1fr)_8.5rem] short:grid-rows-[minmax(0,1fr)] short:gap-3"
 >
   <div class="contents short:flex short:min-h-0 short:flex-col short:gap-2">
+    {#if phoneOnSide.current}
+      {@render regions?.()}
+    {/if}
     <ColorButtons
       {counts}
       {active}

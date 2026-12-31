@@ -1,10 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import {
-  GOOGLE_ID_KEY,
-  googleIdDealt,
-  openAdmin,
-  seedStates,
-} from "./accounts.ts";
+import { openAdmin, paintTest, seedStates } from "./accounts.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
 
@@ -68,34 +63,25 @@ function cutOff(page: Page): Promise<string[]> {
   });
 }
 
-/** Sign in as someone new, dealt `colors` colors. */
-async function signInDealt(page: Page, colors: number): Promise<void> {
-  await page.goto("/");
-  await page.evaluate(
-    ([idKey, googleId]) => {
-      localStorage.clear();
-      localStorage.setItem(idKey, googleId);
-    },
-    [GOOGLE_ID_KEY, googleIdDealt(colors)],
-  );
-  await page.reload();
-  await page.getByRole("button", { name: "Sign in with Google" }).click();
-}
-
 test("nothing is cut off painting on a small phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 553 });
+  await paintTest(page, 7);
   const map = page.getByRole("application");
   const colors = page.getByRole("toolbar", { name: "Colors" });
-  for (const count of [7, 3]) {
-    await signInDealt(page, count);
+  for (const count of ["7", "3"]) {
     for (const [width, height, mapHeight] of [...SIDEWAYS, ...UPRIGHT]) {
       await page.setViewportSize({ width, height });
-      await expect(colors.getByRole("button")).toHaveCount(count);
+      await page
+        .getByRole("group", { name: "Regions" })
+        .getByRole("button", { name: count })
+        .tap();
+      await expect(colors.getByRole("button")).toHaveCount(Number(count));
       // The page takes a frame or two to settle once turned.
       await page.waitForTimeout(300);
       const at = `${count} colors at ${width}x${height}`;
       expect(await cutOff(page), at).toEqual([]);
       const before = await map.boundingBox();
-      await page.getByRole("button", { name: /^Submit/ }).tap();
+      await page.getByRole("button", { name: "Submit test" }).tap();
       await expect(page.getByTestId("missing")).toContainText("submit");
       expect(await cutOff(page), `${at}, with a note`).toEqual([]);
       expect(await map.boundingBox()).toEqual(before);
@@ -137,10 +123,8 @@ test("nothing is cut off painting on a small phone", async ({ page }) => {
 });
 
 test("on a phone on its side the main map is the largest", async ({ page }) => {
-  await signInDealt(page, 3);
-  await page.evaluate(() =>
-    localStorage.setItem("regionally:local:admins", '["local-user"]'),
-  );
+  await page.goto("/");
+  await paintTest(page, 3);
   await seedStates(page);
   await page.reload();
   for (const [width, height] of [...SIDEWAYS, [390, 664]] as const) {
@@ -160,7 +144,7 @@ test("on a phone on its side the main map is the largest", async ({ page }) => {
 test("the instructions close by a tap beside them, the button or Escape", async ({
   page,
 }) => {
-  await signInDealt(page, 3);
+  await paintTest(page, 3);
   const help = page.getByRole("button", { name: "How to paint" });
   const panel = page.getByTestId("how-to");
   await help.tap();

@@ -11,7 +11,7 @@
   import { browser } from "$app/env";
 
   // The one page: sign-in, then painting, then the results, with the admin
-  // view in their place while an admin has it open. The static build holds
+  // page in their place while an admin has it open. The static build holds
   // the signed-out landing, so it reads without JavaScript; with it, the
   // splash covers the page until the real view has drawn.
   const view = $derived(
@@ -76,8 +76,10 @@
   <Landing {onready} />
 {:else if view === "loading"}
   <!-- Blank until drawn: the splash covers it on a full page load. -->
-{:else if view === "admin"}
-  <AdminView {onready} />
+{:else if view === "admin" && session.account}
+  {#key session.account.uid}
+    <AdminView account={session.account} {onready} />
+  {/key}
 {:else if view === "failed"}
   <AccountFailure {onready} />
 {:else if session.account}
