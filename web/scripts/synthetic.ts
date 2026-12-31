@@ -95,7 +95,7 @@ let countyCenters: [number, number][] | null = null;
 
 /** `count` synthetic answers to a map, numbered from 1, the same for the same `seed`. */
 export function syntheticAnswers(
-  variantId: VariantId | "points",
+  variantId: VariantId,
   count: number,
   seed = count,
 ): WorkerAnswer[] {

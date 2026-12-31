@@ -38,8 +38,10 @@ import {
   submitVote,
 } from "../src/lib/firestore-backend";
 import { COUNTIES_MAP, STATES_MAP } from "../src/lib/maps";
+import { encodePoints, type MapPoint } from "../src/lib/points";
 import {
   COUNTIES_VARIANT,
+  POINTS_VARIANT,
   STATES_VARIANT,
   type Variant,
 } from "../src/lib/variants";
@@ -467,7 +469,7 @@ describe("firestore rules", () => {
 });
 
 /** The variants stored in shards, by id. */
-const SHARDED: readonly Variant[] = [COUNTIES_VARIANT];
+const SHARDED: readonly Variant[] = [COUNTIES_VARIANT, POINTS_VARIANT];
 
 /** Test accounts for the sharded variants, each dealt 2 colors. */
 const VARIANT_ACCOUNTS = ["vera", "walt", "xena", "vadmin"];
@@ -475,9 +477,16 @@ const VARIANT_ACCOUNTS = ["vera", "walt", "xena", "vadmin"];
 const COUNTY_PAINTING = COUNTIES_MAP.pieceIds
   .map((_, index) => index % 2)
   .join("");
+// One point in each part: the lower 48, Alaska and Hawaii.
+const POINT_PAINTING = encodePoints([
+  { x: 480, y: 280, color: 0 },
+  { x: 100, y: 520, color: 1 },
+  { x: 310, y: 580, color: 0 },
+]);
+
 /** A well-formed painting for 2 colors in `variant`. */
 function paintingFor(variant: Variant): string {
-  return variant.id === "states" ? ASSIGNMENT : COUNTY_PAINTING;
+  return variant.id === "points" ? POINT_PAINTING : COUNTY_PAINTING;
 }
 
 /** Answer `n`'s record in `variant`, with `overrides`. */
@@ -608,6 +617,7 @@ describe("firestore rules for the other maps, once open", () => {
     const walt = google("walt");
     expect(await variantVote(walt, COUNTIES_VARIANT, "walt")).toBe("2");
     expect(await storedShard(COUNTIES_VARIANT, 0)).toHaveLength(2);
+    expect(await storedShard(POINTS_VARIANT, 0)).toHaveLength(1);
     expect(await storedRecords()).toHaveLength(1);
     // Each map's voter check answers for that map alone.
     const check = async (database: Firestore, variant: Variant) =>
@@ -618,6 +628,7 @@ describe("firestore rules for the other maps, once open", () => {
         ),
       );
     await assertSucceeds(check(walt, COUNTIES_VARIANT));
+    await assertFails(check(walt, POINTS_VARIANT));
     await assertFails(check(walt, STATES_VARIANT));
   });
 
@@ -667,6 +678,7 @@ describe("firestore rules for the other maps, once open", () => {
       `x${COUNTY_PAINTING.slice(1)}`,
       "0".repeat(COUNTIES_MAP.pieceIds.length),
       ASSIGNMENT,
+      POINT_PAINTING,
     ]) {
       await assertFails(
         variantBatch(vera, COUNTIES_VARIANT, "vera", 1, {
@@ -680,6 +692,40 @@ describe("firestore rules for the other maps, once open", () => {
       }),
     );
     await assertSucceeds(variantBatch(vera, COUNTIES_VARIANT, "vera", 1));
+  });
+
+  it("refuses malformed point records", async () => {
+    const vera = google("vera");
+    const points = (count: number, colors = 2): MapPoint[] =>
+      Array.from({ length: count }, (_, index) => ({
+        x: 300 + index * 5,
+        y: 200,
+        color: index % colors,
+      }));
+    for (const assignment of [
+      encodePoints(points(2)),
+      encodePoints(points(61)),
+      encodePoints(points(5, 3)),
+      encodePoints(points(5, 1)),
+      `${POINT_PAINTING}a1234`,
+      POINT_PAINTING.replace("a", "A"),
+      COUNTY_PAINTING,
+    ]) {
+      await assertFails(
+        variantBatch(vera, POINTS_VARIANT, "vera", 1, {
+          records: [variantRecord(POINTS_VARIANT, 1, { assignment })],
+        }),
+      );
+    }
+    await assertSucceeds(
+      variantBatch(vera, POINTS_VARIANT, "vera", 1, {
+        records: [
+          variantRecord(POINTS_VARIANT, 1, {
+            assignment: encodePoints(points(60)),
+          }),
+        ],
+      }),
+    );
   });
 
   it("refuses maps it doesn't know and parts of a vote alone", async () => {
@@ -720,7 +766,7 @@ describe("firestore rules for the maps that are admin only", () => {
     timeout: 60_000,
   }, async () => {
     const closed = SHARDED.filter((variant) => variant.adminOnly);
-    expect(closed.map((variant) => variant.id)).toEqual(["counties"]);
+    expect(closed.map((variant) => variant.id)).toEqual(["counties", "points"]);
     const admin = google("vadmin", true);
     for (const variant of closed) {
       const store = storeOf(variant);

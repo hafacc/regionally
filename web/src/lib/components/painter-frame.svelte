@@ -13,6 +13,7 @@
     onpick,
     named = null,
     nameInRail = false,
+    hint = "",
     notice = "",
     announcement,
     map,
@@ -36,6 +37,8 @@
     named?: { name: string; color: number } | null;
     /** Whether the name goes above the tools on a phone on its side, off the map. */
     nameInRail?: boolean;
+    /** What to do next, in the name's place, if not empty. */
+    hint?: string;
     /** A message shown over the top of the map, if not empty. */
     notice?: string;
     /** Said to screen readers after a change. */
@@ -126,22 +129,26 @@
 
 <!-- Over the corner of the map above Maine, where there is no land. -->
 {#snippet label()}
-  {#if named}
+  {#if named || hint}
     <p
       class="pointer-events-none z-10 flex items-center gap-1.5 rounded-full bg-surface/90 px-2.5 py-1 text-sm text-muted shadow-sm short:text-xs {railName
         ? "shrink-0"
         : "absolute top-1.5 right-2 max-w-[calc(100%-1rem)]"}"
-      data-testid="named"
+      data-testid={named ? "named" : "hint"}
     >
-      <span
-        class="h-3 w-3 shrink-0 rounded-full"
-        style:background-color={groupFill(named.color)}
-      ></span>
-      <span class="truncate">
-        <span class="font-semibold text-text">{named.name}</span>
-        ·
-        {named.color === UNPAINTED ? "not painted" : GROUP_NAMES[named.color]}
-      </span>
+      {#if named}
+        <span
+          class="h-3 w-3 shrink-0 rounded-full"
+          style:background-color={groupFill(named.color)}
+        ></span>
+        <span class="truncate">
+          <span class="font-semibold text-text">{named.name}</span>
+          ·
+          {named.color === UNPAINTED ? "not painted" : GROUP_NAMES[named.color]}
+        </span>
+      {:else}
+        {hint}
+      {/if}
     </p>
   {/if}
 {/snippet}

@@ -73,8 +73,9 @@
     }
   });
 
-  /** The colors a piece could be, its own first. */
+  /** The colors a piece could be, its own first; none where they blend. */
   function colorsOf(index: number): number[] {
+    if (picture.kind === "points") return [];
     const own = picture.labels[index];
     const others = picture.options?.[index] ?? [];
     return [own, ...others.filter((color) => color !== own)];
@@ -105,7 +106,10 @@
       console.warn("map image", error);
       stage.replaceChildren();
       source = "";
-      failure = "This browser can't draw the map.";
+      failure =
+        picture.kind === "points"
+          ? "This browser can't draw the colors (it needs WebGL 2)."
+          : "This browser can't draw the map.";
       untrack(() => onshown?.());
       return;
     }
@@ -294,7 +298,9 @@
       {/each}
       <span class="truncate">
         <span class="font-semibold text-text">{piece.name}</span>
-        · {piece.colors.map((color) => GROUP_NAMES[color]).join(" or ")}
+        {#if piece.colors.length > 0}
+          · {piece.colors.map((color) => GROUP_NAMES[color]).join(" or ")}
+        {/if}
       </span>
     </p>
   {/if}

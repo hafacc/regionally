@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { openAdmin, paintTest, seedStates } from "./accounts.ts";
+import { encodePoints } from "./points-map.ts";
 import { COLORADO, GULF, placeOn } from "./shared-map.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
@@ -17,9 +18,19 @@ async function seedTests(page: Page): Promise<void> {
   await paintTest(page, 2, "States");
   await seedStates(page);
   await page.evaluate(
-    (states) =>
-      localStorage.setItem("regionally:test:local-user:states", states),
-    `2-${"0".repeat(25)}${"1".repeat(25)}`,
+    ([states, points]) => {
+      localStorage.setItem("regionally:test:local-user:states", states);
+      localStorage.setItem("regionally:test:local-user:points", points);
+    },
+    [
+      `2-${"0".repeat(25)}${"1".repeat(25)}`,
+      `2-${encodePoints([
+        { x: 300, y: 250, color: 0 },
+        { x: 800, y: 250, color: 1 },
+        { x: 100, y: 520, color: 0 },
+        { x: 310, y: 580, color: 0 },
+      ])}`,
+    ],
   );
   await page.reload();
 }
@@ -178,7 +189,7 @@ test("only the map covers the page behind a picture", async ({ page }) => {
   await checkSeeThrough(page, [pictures.first(), pictures.last()]);
 });
 
-test("the counties results are pictures too", async ({ page }) => {
+test("the counties and points results are pictures too", async ({ page }) => {
   await seedTests(page);
   await openAdmin(page, "Counties");
   const names = page.getByTestId("named");
@@ -188,6 +199,18 @@ test("the counties results are pictures too", async ({ page }) => {
   await page.mouse.move(...(await placeOn(pictures.first(), ...COLORADO)));
   await expect(names).toHaveText([/^\s*\S.*, Colorado\s+· /]);
   await checkName(page, pictures.first());
+
+  await page
+    .getByRole("group", { name: "Input" })
+    .getByRole("button", { name: "Points" })
+    .click();
+  await expect(page.getByTestId("agreement")).toBeVisible({
+    timeout: 120_000,
+  });
+  expect(await pictureSizes(page)).toEqual([LARGE, LARGE, LARGE]);
+  await checkSeeThrough(page, [pictures.first(), pictures.last()]);
+  await page.mouse.move(...(await placeOn(pictures.first(), ...COLORADO)));
+  await expect(names).toHaveText([/^\s*Colorado\s*$/, /^\s*Colorado\s*$/]);
 });
 
 test("grouped splits are numbered in order, as their titles say", async ({
@@ -250,6 +273,52 @@ test("the splash lifts for the progress bar when the work is slow", async ({
     };
   });
   await expect(page.getByTestId("answer-count")).toBeVisible();
+});
+
+test("no color shows past the points map's rounded corners", async ({
+  page,
+}) => {
+  await paintTest(page, 2, "Points");
+  const map = page.getByTestId("point-map");
+  const box = await map.boundingBox();
+  if (!box) throw new Error("no map");
+  // Color everything, then look at each corner.
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.45);
+  await expect(map).toHaveAttribute("data-points", "1");
+  await page.mouse.move(5, 5);
+  const shot = (
+    await page.screenshot({
+      clip: {
+        x: box.x - 4,
+        y: box.y - 4,
+        width: box.width + 8,
+        height: box.height + 8,
+      },
+    })
+  ).toString("base64");
+  const strongest = await page.evaluate(async (png) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) throw new Error("no 2d canvas");
+    context.canvas.width = image.width;
+    context.canvas.height = image.height;
+    context.drawImage(image, 0, 0);
+    const size = 24;
+    let most = 0;
+    for (const left of [0, image.width - size])
+      for (const top of [0, image.height - size]) {
+        const { data } = context.getImageData(left, top, size, size);
+        for (let at = 0; at < data.length; at += 4) {
+          const pixel = [data[at], data[at + 1], data[at + 2]];
+          most = Math.max(most, Math.max(...pixel) - Math.min(...pixel));
+        }
+      }
+    return most;
+  }, shot);
+  // The page and the map behind the land are all but gray.
+  expect(strongest).toBeLessThan(12);
 });
 
 test("a picture is drawn with its heading, and can be saved right after", async ({

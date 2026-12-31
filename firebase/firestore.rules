@@ -14,15 +14,15 @@ service cloud.firestore {
     }
 
     // The states keep their documents at the top level, as before there
-    // were other maps; each other map (`counties`) keeps its own under
-    // `variants/{its id}`, its records split over shards.
+    // were other maps; each other map (`counties`, `points`) keeps its own
+    // under `variants/{its id}`, its records split over shards.
     function sharded(v) {
-      return v in ['counties'];
+      return v in ['counties', 'points'];
     }
     // The maps only admins may read and nobody may answer yet, as
     // `adminOnly` in `web/src/lib/variants.ts`; keep the two lists the same.
     function adminOnly(v) {
-      return v in ['counties'];
+      return v in ['counties', 'points'];
     }
     // Map `v` exists here and the caller may read it.
     function openMap(v) {
@@ -46,7 +46,7 @@ service cloud.firestore {
     // `web/src/lib/firestore-backend.ts`: as many as fit well under
     // Firestore's 1 MiB a document.
     function shardSize(v) {
-      return {'counties': 250}[v];
+      return {'counties': 250, 'points': 1500}[v];
     }
     // The shard holding answer `n`, from 0.
     function shardOf(v, n) {
@@ -124,26 +124,35 @@ service cloud.firestore {
       ];
     }
 
-    // Whether the digits use every color below `count`, which is at most 7.
-    function usesEveryColor(digits, count) {
-      return digits.matches('.*0.*')
-        && digits.matches('.*1.*')
-        && (count < 3 || digits.matches('.*2.*'))
-        && (count < 4 || digits.matches('.*3.*'))
-        && (count < 5 || digits.matches('.*4.*'))
-        && (count < 6 || digits.matches('.*5.*'))
-        && (count < 7 || digits.matches('.*6.*'));
+    // Whether `text` holds each of the first `count` (at most 7) of
+    // `symbols`, the colors as the map writes them.
+    function usesEveryColor(text, count, symbols) {
+      return text.matches('.*' + symbols[0:1] + '.*')
+        && text.matches('.*' + symbols[1:2] + '.*')
+        && (count < 3 || text.matches('.*' + symbols[2:3] + '.*'))
+        && (count < 4 || text.matches('.*' + symbols[3:4] + '.*'))
+        && (count < 5 || text.matches('.*' + symbols[4:5] + '.*'))
+        && (count < 6 || text.matches('.*' + symbols[5:6] + '.*'))
+        && (count < 7 || text.matches('.*' + symbols[6:7] + '.*'));
     }
 
-    // A painting for `count` colors in map `v`: one color digit per piece in
-    // sorted-FIPS order, each below `count` (the counties' 3,142 checked by
-    // size, since a regex repeat stops at 1,000), every color used.
+    // A painting for `count` colors in map `v`. The states and the counties:
+    // one color digit per piece in sorted-FIPS order, each below `count`
+    // (the counties' 3,142 checked by size, since a regex repeat stops at
+    // 1,000). The points: 3 to 60 points, each its color's letter and eight
+    // digits of position, as `encodePoints` in `web/src/lib/points.ts`
+    // writes them. Every color used, either way.
     function validPainting(v, painting, count) {
-      return (v == 'states'
-          ? painting.matches('[0-' + string(count - 1) + ']{50}')
-          : painting.size() == 3142
-            && painting.matches('[0-' + string(count - 1) + ']*'))
-        && usesEveryColor(painting, count);
+      let digits = '0123456';
+      let letters = 'abcdefg';
+      return v == 'points'
+        ? painting.matches('([a-' + letters[count - 1:count] + '][0-9]{8}){3,60}')
+          && usesEveryColor(painting, count, letters)
+        : (v == 'states'
+            ? painting.matches('[0-' + string(count - 1) + ']{50}')
+            : painting.size() == 3142
+              && painting.matches('[0-' + string(count - 1) + ']*'))
+          && usesEveryColor(painting, count, digits);
     }
 
     // One answer record, as `encodeRecord` in `web/src/lib/backend.ts`
