@@ -1,6 +1,6 @@
 <script lang="ts">
   import { compute } from "../analysis/client";
-  import { MAX_LISTED_WAYS, type Method } from "../analysis/run";
+  import type { Method } from "../analysis/run";
   import type { ComputedResult } from "../analysis/worker";
   import { type Atlas, shapesFor } from "../atlas";
   import type { StoredAnswer } from "../backend";
@@ -110,21 +110,28 @@
     };
   });
 
-  const shown = $derived(result ? result.ways[selected] : undefined);
+  const ways = $derived(result?.ways ?? []);
+  const shown = $derived(ways[selected]);
   const grouped = $derived(
     admin && nearIdentical === "grouped" ? result?.ties : undefined,
+  );
+  // The splits offered to pick from: each group's best, or every one.
+  const listed = $derived(
+    grouped ??
+      ways.map((_, index) => ({
+        leader: index,
+        ties: [] as number[],
+        options: undefined,
+      })),
   );
   // The group the shown split belongs to, and every split in it.
   const shownGroup = $derived(
     grouped?.find(
-      ({ leader, ties }) =>
-        leader === selected || ties.some(({ way }) => way === selected),
+      ({ leader, ties }) => leader === selected || ties.includes(selected),
     ),
   );
   const shownMembers = $derived(
-    shownGroup
-      ? [shownGroup.leader, ...shownGroup.ties.map(({ way }) => way)]
-      : [],
+    shownGroup ? [shownGroup.leader, ...shownGroup.ties] : [],
   );
   const contestedNames = $derived(
     shownGroup
@@ -139,16 +146,6 @@
   function choose(index: number): void {
     selected = index;
     shownCard?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }
-
-  function bits(value: number): string {
-    return `${value.toFixed(3)} bits`;
-  }
-
-  /** A gap in bits with its sign, and none when it rounds to zero. */
-  function signedBits(value: number): string {
-    const sign = value >= 0.0005 ? "+" : value <= -0.0005 ? "−" : "";
-    return `${sign}${bits(Math.abs(value))}`;
   }
 </script>
 
@@ -239,12 +236,6 @@
               {shownGroup.leader === selected
                 ? `Striped: ${contestedNames} could go either way.`
                 : `A near-identical split of option ${shownGroup.leader + 1}.`}
-              {#each shownGroup.ties as tie (tie.way)}
-                <span class="text-xs">
-                  Option {tie.way + 1}: {signedBits(tie.gap)}
-                  ± {bits(tie.error)}.
-                </span>
-              {/each}
             </p>
             <button
               type="button"
@@ -259,30 +250,19 @@
             </button>
           </div>
         {/if}
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex flex-wrap gap-3 text-xs text-muted">
-            {#each Array.from(
-              { length: groupCount },
-              (_, group) => group,
-            ) as group (group)}
-              <span class="flex items-center gap-1">
-                <span
-                  class="h-3 w-3 rounded-sm"
-                  style:background-color={groupFill(group)}
-                ></span>
-                Region {group + 1}
-              </span>
-            {/each}
-          </div>
-          {#if admin}
-            <p class="text-xs text-muted" data-testid="shown-loss">
-              Loss {bits(shown.loss)},
-              {(result.millis / 1000).toFixed(1)} s{method === "exact" &&
-              result.sampleSize < result.answerCount
-                ? `, sample of ${result.sampleSize.toLocaleString()}`
-                : ""}
-            </p>
-          {/if}
+        <div class="flex flex-wrap gap-3 text-xs text-muted">
+          {#each Array.from(
+            { length: groupCount },
+            (_, group) => group,
+          ) as group (group)}
+            <span class="flex items-center gap-1">
+              <span
+                class="h-3 w-3 rounded-sm"
+                style:background-color={groupFill(group)}
+              ></span>
+              Region {group + 1}
+            </span>
+          {/each}
         </div>
       </Card>
     </div>
@@ -301,16 +281,9 @@
         class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3"
         data-testid="ways"
       >
-        {#each grouped ??
-          result.ways.slice(0, MAX_LISTED_WAYS).map((_, index) => ({
-            leader: index,
-            ties: [],
-            options: undefined,
-          })) as group (group.leader)}
+        {#each listed as group (group.leader)}
           {@const index = group.leader}
-          {@const active =
-            selected === index ||
-            group.ties.some(({ way }) => way === selected)}
+          {@const active = selected === index || group.ties.includes(selected)}
           <li>
             <button
               type="button"
@@ -339,44 +312,6 @@
           </li>
         {/each}
       </ol>
-      <details class="text-sm text-muted">
-        <summary class="cursor-pointer font-semibold text-text">
-          How this works
-        </summary>
-        <div class="mt-2 flex max-w-prose flex-col gap-2">
-          <p>
-            Each split is scored by how far it is from each answer: how many
-            bits it takes to say which region a state is in on one map, knowing
-            its region on the other, both ways, averaged over all answers. The
-            best split has the lowest score.
-          </p>
-          {#if admin}
-            <p>
-              <strong>Fast</strong> keeps one running total per pair of states:
-              each answer adds to the pairs it puts together, more when their
-              region is small. A split's score is the chance that two states it
-              puts together are apart in an answer, weighted by how small the
-              region it breaks is.
-            </p>
-          {/if}
-          <p>
-            Every answer counts for every number of regions, whatever its number
-            of colors.
-          </p>
-          {#if admin}
-            <p>
-              <strong>Grouped</strong> puts a split with the best one above it
-              when they differ in at most 3 states and the answers can't tell
-              them apart: the gap in mean bits to the answers is under two
-              standard errors, so a different set of answers of the same size
-              could plausibly order them the other way. States the grouped
-              splits disagree on are striped. The gaps shown are each split's
-              mean bits minus its best's, ± one standard error, measured by the
-              exact score for either method.
-            </p>
-          {/if}
-        </div>
-      </details>
     </Card>
   {/if}
 </div>

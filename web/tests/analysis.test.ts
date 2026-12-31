@@ -401,9 +401,7 @@ describe("groupTies", () => {
 
   it("ties ways the answers can't tell apart, and only those", () => {
     const groups = groupTies(ways, answers, weights, 2);
-    expect(
-      groups.map(({ leader, ties }) => [leader, ties.map(({ way }) => way)]),
-    ).toEqual([
+    expect(groups.map(({ leader, ties }) => [leader, ties])).toEqual([
       [0, [1]],
       [2, []],
     ]);

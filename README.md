@@ -123,49 +123,6 @@ What this doesn't hide:
   says the answer store is full; going further would mean splitting the records over more documents. Votes are also
   limited to about one a second, Firestore's sustained rate for one document.
 
-## How results are computed
-
-An answer is a grouping of the 50 states. Every answer counts toward every k, whatever its number of colors. A
-state's weight is 1, its land area (2025 Census Gazetteer ALAND) or its population (Census 2025 estimate), each
-summed from its counties (Maryland's with DC's). Losses are in bits. There are two methods: everyone sees the exact
-one; the admin view can switch to the fast one and change the weighting.
-
-**Exact.** A grouping's loss is its mean variation of information (VI) to the answers, from the weighted contingency
-table. It reads every answer up to 1,024; past that, the 1,024 with the lowest hash of answer id + map id, so the sample
-changes only when a new answer's hash makes the cut.
-
-**Fast.** It keeps one running total per pair of states, over every answer: an answer adds `log2(W / W_g)` to
-each pair it puts in the same group `g` (W the map's weight, W_g the group's), the information one state's group gives
-about the other's. A pair together in a small group counts more than a pair together in a big one. Folding an answer
-in is one pass over its pairs; after that nothing reads the answers again. With `S` the mean of the totals, `p` the
-state shares and `P_h` the grouping's group shares, the loss is
-
-`loss = sum_i p_i S_ii - sum_h (1 / P_h) sum_{i,j in h} p_i p_j S_ij`
-
-For one answer, that is the chance that two states drawn from the same candidate group are split by the answer, each
-split charged the bits of the answer's group it breaks. It is zero exactly when every candidate group sits inside one
-of the answer's groups. Why this loss:
-
-- It is weighted kernel k-means on the summary, which is a sum of positive semidefinite matrices. Merging two groups
-  never lowers it, so with k fixed it doesn't reward lumping states together.
-- The second term is a sum of perspectives of convex functions, so the loss is concave in how a set of alike states is
-  split between groups: moving all of them beats splitting them. In a clean two-camp case it picks one camp's line,
-  never one partway between.
-- A 2-color answer still says which pairs belong apart, so it informs the 3- and 4-group results too.
-- Scoring a move is O(1) and applying it O(states), however many answers there are.
-
-**Searching.** Each state gets a position from the summary (a spectral embedding: the top eigenvectors of the
-centered summary), so states people group together sit close. Starts are read off the positions by weighted k-means;
-from ways found, large jumps swap two groups inside a ball of states near a random state (from one state to half the
-map), and every start or jump is polished by single-state moves. Each grouping found is kept once, so groupings that
-differ in a single state are listed apart. The exact search also starts from the fast method's ways.
-
-**In the browser.** Results are worked out on the results page, in a Web Worker, from every answer. The worker
-works out only what the page asks for (one method, weighting and k at a time) and keeps it, so switching back is
-instant. The exact method also runs the fast one first, since it starts from its ways.
-
-**Listing.** Each method lists the 10 ways it found with the lowest loss, best first.
-
 ## Data
 
 `web/src/lib/data/county-stats.json` is made by `web/scripts/county-stats.ts`; states' land area and population are
