@@ -366,6 +366,14 @@ export function groupingDistance(
   }
 }
 
+/** A renaming of one grouping's groups onto another's. */
+export interface Matching {
+  /** How much falls in matching groups, once renamed. */
+  matched: number;
+  /** Each group's new name. */
+  rename: Int8Array;
+}
+
 /**
  * The renaming of `left`'s groups onto `right`'s that keeps the most pieces
  * (or weight, with `weights`) in matching groups, and how much it keeps: an
@@ -377,13 +385,25 @@ export function bestMatching(
   right: ArrayLike<number>,
   groupCount: number,
   weights?: ArrayLike<number>,
-): { matched: number; rename: Int8Array } {
+): Matching {
   const overlap = new Float64Array(groupCount * groupCount);
   for (let piece = 0; piece < left.length; piece++) {
     overlap[left[piece] * groupCount + right[piece]] += weights
       ? weights[piece]
       : 1;
   }
+  return matchOverlaps(overlap, groupCount);
+}
+
+/**
+ * The one-to-one renaming that keeps the most of `overlap`, whose
+ * `left * stride + right` entry is what the left and right group share.
+ */
+export function matchOverlaps(
+  overlap: ArrayLike<number>,
+  groupCount: number,
+  stride = groupCount,
+): Matching {
   // best[mask]: most pieces kept matching the first popcount(mask) left
   // groups to the right groups in mask.
   const states = 1 << groupCount;
@@ -398,7 +418,7 @@ export function bestMatching(
     for (let target = 0; target < groupCount; target++) {
       if (mask & (1 << target)) continue;
       const next = mask | (1 << target);
-      const value = best[mask] + overlap[assigned * groupCount + target];
+      const value = best[mask] + overlap[assigned * stride + target];
       if (value > best[next]) {
         best[next] = value;
         choice[next] = target;
