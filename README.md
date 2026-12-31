@@ -31,7 +31,7 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun dev:emulated` | the site on the Auth and Firestore emulators, at <http://localhost:3001> (needs Java) |
 | `bun export` | static site into `web/out/` |
 | `bun lint` | svelte-check, tsc and Biome |
-| `bun run test` | unit tests: VI, both methods, the summary, the hashed sample, two-camp checks |
+| `bun run test` | unit tests: the analysis, and keeping a painter's map in view |
 | `bun rules` | Firestore rules and `set-admin` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
 | `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { GOOGLE_ID_KEY, googleIdDealt } from "./accounts.ts";
+import { gesture, type Point } from "./touch.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
 
@@ -22,42 +23,6 @@ function overflows(page: Page): Promise<boolean> {
   return page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth,
   );
-}
-
-type Point = [number, number];
-
-/**
- * One touch gesture: every finger goes down at its first point together,
- * moves through `steps` even steps to its last, and lifts. Sent through the
- * Chrome DevTools protocol, so the page sees real touches.
- */
-async function gesture(
-  page: Page,
-  fingers: [Point, Point][],
-  steps = 12,
-): Promise<void> {
-  const client = await page.context().newCDPSession(page);
-  const at = (step: number) =>
-    fingers.map(([[fromX, fromY], [toX, toY]], id) => ({
-      id,
-      x: fromX + ((toX - fromX) * step) / steps,
-      y: fromY + ((toY - fromY) * step) / steps,
-    }));
-  await client.send("Input.dispatchTouchEvent", {
-    type: "touchStart",
-    touchPoints: at(0),
-  });
-  for (let step = 1; step <= steps; step++) {
-    await client.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      touchPoints: at(step),
-    });
-  }
-  await client.send("Input.dispatchTouchEvent", {
-    type: "touchEnd",
-    touchPoints: [],
-  });
-  await client.detach();
 }
 
 /** The page's scroll and pinch zoom, which touches on the map must not move. */
@@ -118,8 +83,9 @@ test("paint, pinch and move the map by touch on a phone", async ({ page }) => {
   await gesture(page, [[at(0.15, 0.45), at(0.85, 0.45)]]);
   const afterDrag = await painted(page);
   expect(afterDrag).toBeGreaterThan(5);
-  // A finger dragged down the map paints too, rather than scroll the page.
-  await gesture(page, [[at(0.5, 0.1), at(0.5, 0.8)]]);
+  // A finger dragged down from a state paints too, on past the map's edge,
+  // rather than scroll the page.
+  await gesture(page, [[at(0.5, 0.4), at(0.5, 0.8)]]);
   expect(await painted(page)).toBeGreaterThan(afterDrag);
   expect(await pageView(page)).toEqual(before);
 
@@ -159,6 +125,81 @@ test("paint, pinch and move the map by touch on a phone", async ({ page }) => {
   await page.getByRole("button", { name: "Fit" }).click();
 });
 
+test("one finger from off the states pans the map", async ({ page }) => {
+  await signIn(page);
+  const map = page.locator("svg[role=application]");
+  const box = await map.boundingBox();
+  if (!box) throw new Error("no map");
+  const at = (x: number, y: number): Point => [
+    box.x + box.width * x,
+    box.y + box.height * y,
+  ];
+  // Above the map at the fit view, clear of every state.
+  const ocean = at(0.5, 0.03);
+  expect(
+    await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.hasAttribute("data-index"),
+      ocean,
+    ),
+  ).toBe(false);
+
+  // Dragged down across the states, the whole map stays put, and a closer
+  // view of it moves, instead of painting.
+  const home = await viewBox(page);
+  await gesture(page, [[ocean, at(0.5, 0.6)]]);
+  expect(await viewBox(page)).toEqual(home);
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  const [zoomedX, zoomedY, zoomedWidth] = await viewBox(page);
+  await gesture(page, [[ocean, at(0.5, 0.6)]]);
+  const [movedX, movedY, movedWidth] = await viewBox(page);
+  expect(movedY).toBeLessThan(zoomedY);
+  expect(movedX).toBeCloseTo(zoomedX);
+  expect(movedWidth).toBeCloseTo(zoomedWidth);
+  expect(await painted(page)).toBe(0);
+  await expect(page.getByTestId("named")).toHaveCount(0);
+
+  // A second finger landing mid-pan turns it into a pinch.
+  const client = await page.context().newCDPSession(page);
+  const [oceanX, oceanY] = ocean;
+  const [secondX, secondFromY] = at(0.5, 0.2);
+  const [, secondToY] = at(0.5, 0.95);
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ id: 0, x: oceanX, y: oceanY }],
+  });
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ id: 0, x: oceanX, y: oceanY + 20 }],
+  });
+  for (let step = 0; step <= 10; step++) {
+    await client.send("Input.dispatchTouchEvent", {
+      type: step === 0 ? "touchStart" : "touchMove",
+      touchPoints: [
+        { id: 0, x: oceanX, y: oceanY + 20 },
+        {
+          id: 1,
+          x: secondX,
+          y: secondFromY + ((secondToY - secondFromY) * step) / 10,
+        },
+      ],
+    });
+  }
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await client.detach();
+  expect((await viewBox(page))[2]).toBeLessThan(movedWidth / 2);
+  expect(await painted(page)).toBe(0);
+  await expect(page.getByTestId("named")).toHaveCount(0);
+
+  // A finger that lands on a state still paints.
+  await page.getByRole("button", { name: "Fit" }).click();
+  await gesture(page, [[at(0.5, 0.5), at(0.5, 0.5)]], 1);
+  expect(await painted(page)).toBe(1);
+  await expect(page.getByTestId("named")).toHaveCount(1);
+});
+
 test("the whole flow fits a 375x667 phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto("/");
@@ -190,7 +231,7 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
 
   // Everything for painting is on screen at once, without scrolling: the
   // instructions fold away behind a link.
-  const instructions = page.getByText("Pinch or use Move");
+  const instructions = page.getByText("drag from off the states");
   await expect(instructions).toBeHidden();
   const parts = {
     submit: page.getByRole("button", { name: "Submit" }),
