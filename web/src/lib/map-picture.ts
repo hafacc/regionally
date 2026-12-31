@@ -27,9 +27,9 @@ const SCALES: Record<PictureSize, { scale: number; line: number }> = {
 };
 
 /**
- * Draw a map on a canvas of its own, on the solid background and in the colors
- * `style` has for the page's theme, so it blends into the page and stays
- * readable wherever it is saved. Throws when the browser can't draw it.
+ * Draw a map on a canvas of its own, in the colors `style` has for the page's
+ * theme. All but the map is transparent, so it goes on a light or a dark page
+ * wherever it is saved. Throws when the browser can't draw it.
  */
 export function drawPicture(
   picture: MapPicture,
@@ -49,8 +49,6 @@ export function drawPicture(
   );
   const stateLine = color("--color-state-line");
   const pixel = line / scale;
-  context.fillStyle = color("--color-surface");
-  context.fillRect(0, 0, canvas.width, canvas.height);
   context.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
   const { atlas, labels, options } = picture;
   drawGroups(

@@ -51,6 +51,72 @@ async function pictureSizes(page: Page): Promise<string[]> {
   );
 }
 
+/** Places off the land: the Gulf of Mexico and the corners, in map units. */
+const CLEAR = [GULF, [-60, 10], [958, 10], [-60, 608], [958, 608]] as const;
+
+/** The color a place on a picture, in map units, has on the screen. */
+async function colorOnPage(
+  page: Page,
+  picture: Locator,
+  mapX: number,
+  mapY: number,
+): Promise<number[]> {
+  const [x, y] = await placeOn(picture, mapX, mapY);
+  const shot = await page.screenshot({
+    clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 },
+  });
+  return page.evaluate(async (png) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) throw new Error("no 2D canvas");
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, shot.toString("base64"));
+}
+
+/** Check pictures' PNGs are clear off the land, where the card shows, in both themes. */
+async function checkSeeThrough(
+  page: Page,
+  pictures: readonly Locator[],
+): Promise<void> {
+  for (const [colorScheme, surface] of [
+    ["dark", [23, 32, 38]],
+    ["light", [255, 255, 255]],
+  ] as const) {
+    const before = await pictures[0].getAttribute("src");
+    await page.emulateMedia({ colorScheme });
+    await expect(pictures[0]).not.toHaveAttribute("src", before ?? "");
+    await expect(page.locator("[data-map-image] canvas")).toHaveCount(0);
+    for (const picture of pictures) {
+      const [land, ...clear] = await picture.evaluate(
+        async (image: HTMLImageElement, places) => {
+          const png = await (await fetch(image.src)).blob();
+          const bitmap = await createImageBitmap(png);
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("no 2D canvas");
+          context.drawImage(bitmap, 0, 0);
+          const scale = bitmap.width / 1025;
+          return places.map(([x, y]) => [
+            ...context.getImageData((x + 63) * scale, (y - 7) * scale, 1, 1)
+              .data,
+          ]);
+        },
+        [COLORADO, ...CLEAR],
+      );
+      expect(land[3]).toBe(255);
+      expect(clear).toEqual(CLEAR.map(() => [0, 0, 0, 0]));
+      expect(await colorOnPage(page, picture, ...GULF)).toEqual(surface);
+      const [red, green, blue] = await colorOnPage(page, picture, ...COLORADO);
+      expect(Math.abs(red - land[0])).toBeLessThan(6);
+      expect(Math.abs(green - land[1])).toBeLessThan(6);
+      expect(Math.abs(blue - land[2])).toBeLessThan(6);
+    }
+  }
+}
+
 const LARGE = "image/png 2460x1452";
 const SMALL = "image/png 820x484";
 
@@ -110,6 +176,14 @@ test("the results' maps are pictures that name what's pointed at", async ({
   await expect(
     page.getByRole("heading", { name: /^Option 2 for \d regions$/ }),
   ).toBeVisible();
+});
+
+test("only the map covers the page behind a picture", async ({ page }) => {
+  await seedTests(page);
+  await openAdmin(page);
+  await pictureSizes(page);
+  const pictures = page.locator("[data-map-image] img");
+  await checkSeeThrough(page, [pictures.first(), pictures.last()]);
 });
 
 test("grouped splits are numbered in order, as their titles say", async ({
@@ -187,7 +261,7 @@ test("a picture is drawn with its heading, and can be saved right after", async 
   for (const [turn, wait] of [300, 2500, 300, 8000].entries()) {
     await page.waitForTimeout(wait);
     const card = cards.nth(turn % 2 === 0 ? 1 : 0);
-    const [drawn, saved] = await card.evaluate(async (button) => {
+    const [drawn, saved, layers] = await card.evaluate(async (button) => {
       const heading = document.querySelector(
         "h2:has(+ [data-testid=answer-count])",
       );
@@ -198,10 +272,19 @@ test("a picture is drawn with its heading, and can be saved right after", async 
       const title = heading.textContent;
       const source = frame.querySelector("img")?.src;
       const start = performance.now();
+      // How many maps show in each frame; one would show through another.
+      const layers = new Set<number>();
       (button as HTMLElement).click();
       const until = async (done: () => boolean) => {
-        while (!done() && performance.now() - start < 5000)
+        while (!done() && performance.now() - start < 5000) {
           await new Promise(requestAnimationFrame);
+          const maps = [...frame.querySelectorAll("canvas, img")];
+          layers.add(
+            maps.filter((map) =>
+              map.checkVisibility({ visibilityProperty: true }),
+            ).length,
+          );
+        }
         return performance.now() - start;
       };
       await until(() => heading.textContent !== title);
@@ -214,9 +297,10 @@ test("a picture is drawn with its heading, and can be saved right after", async 
           frame.querySelector("img")?.src !== source &&
           !frame.querySelector("canvas"),
       );
-      return [together, after] as const;
+      return [together, after, [...layers]] as const;
     });
     expect(drawn).toBe(true);
+    expect(layers).toEqual([1]);
     // About 30 ms on an idle machine.
     expect(saved).toBeLessThan(1000);
   }
