@@ -1,14 +1,13 @@
 <script lang="ts">
   import type { HTMLButtonAttributes } from "svelte/elements";
 
-  /** How a button looks: the main action, a quieter one, or a destructive one. */
-  type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+  /** How a button looks: the main action, or a quieter one. */
+  type ButtonVariant = "primary" | "secondary" | "ghost";
 
   const VARIANTS: Record<ButtonVariant, string> = {
     primary: "bg-accent text-on-accent hover:opacity-90",
     secondary: "bg-accent-soft text-accent-ink hover:opacity-80",
     ghost: "text-muted hover:bg-surface-hover hover:text-text",
-    danger: "bg-danger-soft text-danger hover:opacity-80",
   };
 
   let {

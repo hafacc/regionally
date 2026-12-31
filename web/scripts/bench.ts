@@ -17,7 +17,7 @@ import {
   randomInt,
   seededRandom,
 } from "../src/lib/analysis/random";
-import { analyzeMap } from "../src/lib/analysis/run";
+import { Weighting } from "../src/lib/analysis/run";
 import { EXACT_SAMPLE_SIZE } from "../src/lib/analysis/sample";
 import {
   emptySummary,
@@ -64,6 +64,8 @@ function voronoiAnswer(random: Random): Int8Array {
 /** CPU milliseconds used by this process so far. */
 const cpu = () => process.cpuUsage().user / 1000;
 
+const seconds = (millis: number) => (millis / 1000).toFixed(1);
+
 const counts = process.argv.slice(2).map(Number);
 const weights = Object.fromEntries(
   WEIGHT_KIND_IDS.map((kind) => [kind, pieceWeights(map.pieceIds, kind)]),
@@ -80,31 +82,47 @@ for (const count of counts.length > 0 ? counts : [64, 256, 1024]) {
   const summaries = Object.fromEntries(
     WEIGHT_KIND_IDS.map((kind) => [kind, emptySummary(map.pieceIds.length)]),
   ) as Record<WeightKind, PairSummary>;
-  let started = cpu();
+  const started = cpu();
   foldAnswers(
     WEIGHT_KIND_IDS.map((kind) => summaries[kind]),
     pieceShares,
     answers,
   );
   const fold = cpu() - started;
-  started = cpu();
-  const { timings } = analyzeMap({
-    mapId: map.id,
-    weights,
-    summaries,
-    sample: answers.slice(0, EXACT_SAMPLE_SIZE),
-    groupCounts,
-    clock: cpu,
-  });
-  const total = cpu() - started;
-  const seconds = (millis: number) => (millis / 1000).toFixed(1);
+  const sample = answers.slice(0, EXACT_SAMPLE_SIZE);
+  const spent = { positions: 0, cheap: 0, exact: 0 };
+  /** Do one part of the work, adding the time it takes to `part`. */
+  const timed = <Result>(part: keyof typeof spent, work: () => Result) => {
+    const before = cpu();
+    const result = work();
+    spent[part] += cpu() - before;
+    return result;
+  };
+  for (const weightKind of WEIGHT_KIND_IDS) {
+    const weighting = timed(
+      "positions",
+      () =>
+        new Weighting(
+          map.id,
+          weightKind,
+          weights[weightKind],
+          summaries[weightKind],
+          sample,
+        ),
+    );
+    for (const groupCount of groupCounts) {
+      const { ways } = timed("cheap", () => weighting.cheap(groupCount));
+      timed("exact", () => weighting.exact(groupCount, ways));
+    }
+  }
+  const total = spent.positions + spent.cheap + spent.exact;
   console.log(
     [
       `answers ${count}`,
       `fold ${seconds(fold)}s (${(fold / count).toFixed(1)} ms each)`,
-      `positions ${seconds(timings.positions)}s`,
-      `fast ${seconds(timings.cheap)}s`,
-      `exact ${seconds(timings.exact)}s`,
+      `positions ${seconds(spent.positions)}s`,
+      `fast ${seconds(spent.cheap)}s`,
+      `exact ${seconds(spent.exact)}s`,
       `run ${seconds(total)}s`,
     ].join(" | "),
   );

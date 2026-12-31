@@ -1,4 +1,4 @@
-import { WEIGHT_KIND_IDS, type WeightKind } from "../maps";
+import type { WeightKind } from "../maps";
 import { SummaryScorer } from "./cheap";
 import { type Positions, spectralPositions } from "./positions";
 import { seededRandom } from "./random";
@@ -28,56 +28,6 @@ export interface MethodResult {
    * renamed to match the first.
    */
   ways: Way[];
-}
-
-/** Both methods' results for one weighting and one k. */
-export interface GroupResult {
-  /** Number of groups, k. */
-  groupCount: number;
-  /** Mean VI against the answers in the hashed sample. */
-  exact: MethodResult;
-  /** The pair summary's loss. */
-  cheap: MethodResult;
-}
-
-/** How long each part of a run took, in milliseconds. */
-export interface RunTimings {
-  /** Positions from the summary, for every weighting. */
-  positions: number;
-  /** The cheap method's search, every weighting and k. */
-  cheap: number;
-  /** The exact method's search, every weighting and k. */
-  exact: number;
-}
-
-/** What a map's run needs. */
-export interface RunInput {
-  /** Map id, which seeds the run's random numbers. */
-  mapId: string;
-  /** Weight per piece, per weighting. */
-  weights: Readonly<Record<WeightKind, Float64Array>>;
-  /** The pair summary of every answer, per weighting. */
-  summaries: Readonly<Record<WeightKind, PairSummary>>;
-  /** The exact method's answers: the hashed sample, lowest hash first. */
-  sample: readonly Int8Array[];
-  /** Which k to compute. */
-  groupCounts: readonly number[];
-  /** Search effort; defaults to `defaultSearchSettings`. */
-  settings?: Partial<SearchSettings>;
-  /** Weightings to compute; all by default. */
-  weightKinds?: readonly WeightKind[];
-  /** Called after each weighting and k. */
-  onProgress?: (weight: WeightKind, groupCount: number) => void;
-  /** Milliseconds for the timings; wall clock by default. */
-  clock?: () => number;
-}
-
-/** A map's finished results, per weighting. */
-export interface RunOutput {
-  /** Per weighting, one result per k in `groupCounts` order. */
-  results: Partial<Record<WeightKind, GroupResult[]>>;
-  /** Where the time went. */
-  timings: RunTimings;
 }
 
 /** Most ways a result lists. */
@@ -222,43 +172,4 @@ export class Weighting {
     );
     return finish(ways, groupCount);
   }
-}
-
-/**
- * Run both methods on one map: for each weighting, positions from its
- * summary, then for each k the cheap search, the exact search (also started
- * from the cheap method's ways), each listing its clearly different ways.
- * Deterministic for the same input.
- */
-export function analyzeMap(input: RunInput): RunOutput {
-  const timings: RunTimings = { positions: 0, cheap: 0, exact: 0 };
-  const clock = input.clock ?? (() => performance.now());
-  const results: Partial<Record<WeightKind, GroupResult[]>> = {};
-  for (const weightKind of input.weightKinds ?? WEIGHT_KIND_IDS) {
-    const summary = input.summaries[weightKind];
-    if (summary.answerCount === 0 || input.sample.length === 0) continue;
-    let started = clock();
-    const weighting = new Weighting(
-      input.mapId,
-      weightKind,
-      input.weights[weightKind],
-      summary,
-      input.sample,
-      input.settings,
-    );
-    timings.positions += clock() - started;
-    const perGroup: GroupResult[] = [];
-    for (const groupCount of input.groupCounts) {
-      started = clock();
-      const cheap = weighting.cheap(groupCount);
-      timings.cheap += clock() - started;
-      started = clock();
-      const exact = weighting.exact(groupCount, cheap.ways);
-      timings.exact += clock() - started;
-      perGroup.push({ groupCount, exact, cheap });
-      input.onProgress?.(weightKind, groupCount);
-    }
-    results[weightKind] = perGroup;
-  }
-  return { results, timings };
 }
