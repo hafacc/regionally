@@ -1,5 +1,6 @@
 import type { MapInfo } from "./maps";
 import { UNPAINTED } from "./palette";
+import type { PaintedMap } from "./share";
 
 function draftKey(uid: string, map: MapInfo): string {
   return `regionally:draft:${uid}:${map.id}`;
@@ -57,5 +58,45 @@ export function deleteDraft(uid: string, map: MapInfo): void {
     localStorage.removeItem(draftKey(uid, map));
   } catch {
     // Nothing kept, nothing to remove.
+  }
+}
+
+function answerKey(uid: string, map: MapInfo): string {
+  return `regionally:answer:${uid}:${map.id}`;
+}
+
+/**
+ * Keep an account's submitted map on this device, the only place it is ever
+ * tied to the account, so the results can set it beside the
+ * consensus. A failure is ignored.
+ */
+export function writeOwnAnswer(
+  uid: string,
+  map: MapInfo,
+  painted: PaintedMap,
+): void {
+  try {
+    localStorage.setItem(
+      answerKey(uid, map),
+      `${painted.groupCount}-${painted.labels.join("")}`,
+    );
+  } catch {
+    // Without it the results show only the consensus.
+  }
+}
+
+/** The account's submitted map, if it was submitted on this device. */
+export function readOwnAnswer(uid: string, map: MapInfo): PaintedMap | null {
+  try {
+    const kept = localStorage.getItem(answerKey(uid, map)) ?? "";
+    const [, count, digits = ""] = /^([2-7])-(\d+)$/.exec(kept) ?? [];
+    const groupCount = Number(count);
+    const labels = Int8Array.from(digits, Number);
+    return labels.length === map.pieceIds.length &&
+      labels.every((label) => label < groupCount)
+      ? { groupCount, labels }
+      : null;
+  } catch {
+    return null;
   }
 }

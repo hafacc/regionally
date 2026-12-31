@@ -350,7 +350,7 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
   // No answer used more than 5 colors, so 6 or more regions aren't offered.
   const regions = page.getByRole("group", { name: "Regions" });
   await expect(
-    regions.getByRole("button", { name: "4", exact: true }),
+    regions.getByRole("button", { name: "5", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
     regions.getByRole("button", { name: "6", exact: true }),
@@ -358,6 +358,19 @@ test("the whole flow fits a 375x667 phone", async ({ page }) => {
   await expect(
     page.getByTestId("ways").getByRole("button").first(),
   ).toBeVisible();
+  // Their map and the consensus, one above the other.
+  const [yours, consensus] = await Promise.all(
+    [0, 1].map((index) =>
+      page
+        .getByTestId("compare-card")
+        .getByRole("img")
+        .nth(index)
+        .boundingBox(),
+    ),
+  );
+  expect(consensus?.y ?? 0).toBeGreaterThan(
+    (yours?.y ?? 0) + (yours?.height ?? 0),
+  );
   expect(await overflows(page)).toBe(false);
   await page.screenshot({ path: `${SCREENSHOTS}/results-phone.png` });
 });

@@ -6,7 +6,12 @@
   import HelpButton from "#lib/components/help-button.svelte";
   import HelpPanel from "#lib/components/help-panel.svelte";
   import Painter from "#lib/components/painter.svelte";
-  import { deleteDraft, readDraft, writeDraft } from "#lib/drafts.ts";
+  import {
+    deleteDraft,
+    readDraft,
+    writeDraft,
+    writeOwnAnswer,
+  } from "#lib/drafts.ts";
   import { submitErrorMessage } from "#lib/firestore-backend.ts";
   import { encodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { UNPAINTED } from "#lib/palette.ts";
@@ -138,7 +143,13 @@
         colorCount,
         encodeAssignment(colors),
       );
-      if (outcome === "saved") deleteDraft(account.uid, map);
+      if (outcome === "saved") {
+        writeOwnAnswer(account.uid, map, {
+          groupCount: colorCount,
+          labels: Int8Array.from(colors),
+        });
+        deleteDraft(account.uid, map);
+      }
       session.refused = outcome === "refused";
       session.voted = true;
     } catch (error) {

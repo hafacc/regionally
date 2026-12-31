@@ -6,21 +6,23 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import { compute } from "../analysis/client";
   import type { ComputedResult } from "../analysis/engine";
   import type { Progress } from "../analysis/progress";
-  import type { Method } from "../analysis/run";
+  import { alignTo } from "../analysis/search";
   import { shapesFor } from "../atlas";
   import type { StoredAnswer } from "../backend";
+  import { defaultOptions, forAnalysis } from "../consensus";
   import {
     MAX_COLORS,
     MIN_COLORS,
     STATES_MAP,
     WEIGHT_KIND_IDS,
-    type WeightKind,
     weightLabel,
   } from "../maps";
   import { groupFill } from "../palette";
+  import type { PaintedMap } from "../share";
   import Button from "./button.svelte";
   import Card from "./card.svelte";
   import MapImage from "./map-image.svelte";
@@ -31,6 +33,7 @@
     drawing,
     answers,
     admin = false,
+    mine,
     onready,
   }: {
     /** What the maps are drawn from. */
@@ -39,6 +42,8 @@
     answers: readonly StoredAnswer[];
     /** Whether to offer the options. */
     admin?: boolean;
+    /** The viewer's own map, when this device kept it: opens on its number of regions, in its colors. */
+    mine?: PaintedMap | null;
     /** Called once its first content is drawn, or has failed to load. */
     onready?: () => void;
   } = $props();
@@ -70,9 +75,9 @@
   let resultGroupCount = $state(0);
   let working = $state(true);
   let progress = $state.raw<Progress | null>(null);
-  let groupCount = $state(4);
-  let weightKind = $state<WeightKind>("count");
-  let method = $state<Method>("exact");
+  // Opens on the viewer's number of regions; after that it's theirs to pick.
+  let groupCount = $state(untrack(() => mine?.groupCount) ?? 4);
+  let options = $state(defaultOptions());
   // Admins only: list near-identical splits apart, or each with its best.
   let nearIdentical = $state<"apart" | "grouped">("apart");
   // Index of the way shown on the big map; the best when results arrive.
@@ -89,11 +94,10 @@
   $effect(() => {
     const request = {
       mapId: drawing.kind,
-      answers: answers.map(({ id, assignment }) => ({ id, assignment })),
-      weightKind,
+      answers: forAnalysis(answers),
       groupCount,
-      method,
       groupTies: nearIdentical === "grouped",
+      ...options,
     };
     let live = true;
     working = true;
@@ -130,7 +134,17 @@
     };
   });
 
-  const ways = $derived(result?.ways ?? []);
+  // In the viewer's own colors at their number of regions, so their map and
+  // the consensus read alike.
+  const inMyColors = $derived(mine?.groupCount === resultGroupCount);
+  const ways = $derived(
+    result && mine && inMyColors
+      ? result.ways.map((way) => ({
+          ...way,
+          labels: alignTo(way.labels, mine.labels, resultGroupCount),
+        }))
+      : (result?.ways ?? []),
+  );
   const shown = $derived(ways[selected]);
   const grouped = $derived(admin ? result?.ties : undefined);
   // The splits offered to pick from: each group's best, or every one.
@@ -190,7 +204,7 @@
         ["exact", "Exact"],
         ["cheap", "Fast"],
       ]}
-      bind:value={method}
+      bind:value={options.method}
     />
     <Segmented
       label="Near-identical splits"
@@ -205,7 +219,7 @@
       choices={WEIGHT_KIND_IDS.map(
         (kind) => [kind, weightLabel(kind)] as const,
       )}
-      bind:value={weightKind}
+      bind:value={options.weightKind}
     />
   {/if}
 </div>
@@ -310,10 +324,15 @@
         <div>
           <h2 class="text-lg font-bold">All splits found</h2>
           <p class="text-sm text-muted">
-            The best splits found, best first. Tap one to show it above. Colors
-            are only labels, and they don't match the colors you painted with.
-            Each split reuses the first one's colors where it can, so a color
-            usually marks about the same region.
+            The best splits found, best first. Tap one to show it above.
+            {#if inMyColors}
+              Colors are only labels. Each split takes your map's colors where
+              it can, so a color marks about the same region as on yours.
+            {:else}
+              Colors are only labels, and they don't match the colors you
+              painted with. Each split reuses the first one's colors where it
+              can, so a color usually marks about the same region.
+            {/if}
           </p>
         </div>
         <ol

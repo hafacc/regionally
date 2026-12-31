@@ -81,7 +81,7 @@
 {:else if session.account}
   {#key session.account.uid}
     {#if view === "results"}
-      <ResultsSection {onready} />
+      <ResultsSection account={session.account} {onready} />
     {:else}
       <PaintView account={session.account} {onready} />
     {/if}

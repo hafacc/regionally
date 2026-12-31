@@ -227,7 +227,12 @@ export function groupingDistance(
   return left.length - matched;
 }
 
-function bestMatching(
+/**
+ * The renaming of `left`'s groups onto `right`'s that keeps the most pieces in
+ * matching groups, and how many it keeps: an exact assignment by dynamic
+ * programming over subsets, fine for up to about 8 groups.
+ */
+export function bestMatching(
   left: ArrayLike<number>,
   right: ArrayLike<number>,
   groupCount: number,
