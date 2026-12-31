@@ -4,6 +4,10 @@ updates:
     directory: /web
     schedule:
       interval: monthly
+  - package-ecosystem: bun
+    directory: /functions
+    schedule:
+      interval: monthly
   - package-ecosystem: github-actions
     directory: /
     schedule:

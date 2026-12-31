@@ -102,3 +102,23 @@ export function errorCode(error: unknown): string {
     ? String((error as { code: unknown }).code)
     : "";
 }
+
+/** Where the functions run, as `setGlobalOptions` in `functions/src/index.ts` says. */
+const FUNCTIONS_REGION = "us-central1";
+
+/**
+ * Call one of the project's callable functions. The Functions SDK loads on
+ * the first call, since only admins ever make one.
+ */
+export async function callFunction<Result>(
+  name: string,
+  data: unknown,
+  timeoutMillis: number,
+): Promise<Result> {
+  const { getFunctions, httpsCallable } = await import("firebase/functions");
+  const functions = getFunctions(app(), FUNCTIONS_REGION);
+  const call = httpsCallable<unknown, Result>(functions, name, {
+    timeout: timeoutMillis,
+  });
+  return (await call(data)).data;
+}

@@ -8,6 +8,7 @@
   import PaintView from "#lib/components/paint-view.svelte";
   import PointPaintView from "#lib/components/point-paint-view.svelte";
   import PointResults from "#lib/components/point-results.svelte";
+  import RefreshButton from "#lib/components/refresh-button.svelte";
   import ResultsView, {
     type ResultsDrawing,
   } from "#lib/components/results-view.svelte";
@@ -262,6 +263,7 @@
       </div>
     {/if}
     {#if input === "states"}
+      <RefreshButton />
       <Segmented
         label="Show"
         choices={[

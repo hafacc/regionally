@@ -46,7 +46,7 @@ the admin's own answer, which they give on the site as anyone does.
   results are a points map too, by **Similarity**: Median or Mean, with each region picked at least three quarters its
   color on 2% of the land or more. State lines are drawn over it and over a test's map. Points that don't show, those
   whose removal changes no color's share anywhere on land by more than 0.02, are left out when either is drawn, and only
-  then: answers, tests and everything worked out from them keep every point. Median's search starts
+  then: answers, tests, stored results and everything worked out from them keep every point. Median's search starts
   twice, from points all over the land and from the answer closest to all the others, and keeps the better map. Mean has
   **Tries**, how many times its search starts over, each from another place, keeping the best map: 1, 3, 5 or 9. More
   carry on from what fewer found. The map goes up once, when every start is done.
@@ -77,19 +77,28 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun dev` | the site at <http://localhost:3000>, kept in the browser |
 | `bun dev:emulated` | the site on the Auth and Firestore emulators, at <http://localhost:3001> (needs Java) |
 | `bun export` | static site into `web/out/` |
-| `bun lint` | svelte-check, tsc and Biome |
-| `bun run test` | unit tests: the analysis, the brush and the points, keeping a painter's map in view, share links, leaving out points that don't show, states answers as answers to the other maps, and tests kept on the device |
+| `bun lint` | svelte-check, tsc and Biome (needs `bun install` in `functions/` too) |
+| `bun run test` | unit tests (need `bun install` in `functions/` too): the analysis, the brush and the points, keeping a painter's map in view, share links, leaving out points that don't show, states answers as answers to the other maps, tests kept on the device, and the daily run's stored results against what the browser works out, and one map failing without stopping the others |
 | `bun rules` | Firestore rules, `set-admin` and `restore-own-answers` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
-| `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones, a test on each of the admin page's inputs, and nothing of it for anyone else |
+| `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones, a test on each of the admin page's inputs, nothing of it for anyone else, and the daily run's stored results shown with no search |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
 | `bun restore-own-answers` | tie the answers given before sharing to their accounts (`--write` to write); see below |
 | `bun bench 64 256 1024` | time the analysis against the number of answers; `bun bench counties 100 1000` (or `points`) times the first result the page shows, and for the points how close the map found is to the best possible |
 | `bun county-stats` | regenerate county land area and population from the Census |
 
+| Command (in `functions/`) | What it does |
+| --- | --- |
+| `bun install` | the functions' own dependencies (they build against `web/`'s too) |
+| `bun lint` | tsc and Biome |
+| `bun run build` | bundle the functions, with the analysis from `web/src/lib`, into `functions/lib/` |
+| `bun consensus` | the daily run once, against the Firestore emulator (`--force` to work out unchanged maps too); see below |
+| `bun measure 1000` | time the daily run on 1,000 synthetic answers per map, with its peak memory |
+
 ## Setup
 
 The Firebase project is `regionally-hafa` (in `.firebaserc`), and its web config is in `web/src/lib/firebase.ts`.
-Everything runs on the free Spark plan: Google sign-in, Firestore and a static site, with no Cloud Functions.
+It is on the pay-as-you-go Blaze plan: Google sign-in, Firestore and a static site, and two Cloud Functions that work
+out the results (see [Results, once a day](#results-once-a-day)).
 
 1. Turn on Google sign-in: open
    https://console.firebase.google.com/project/regionally-hafa/authentication/providers, **Add new provider** >
@@ -108,6 +117,14 @@ Everything runs on the free Spark plan: Google sign-in, Firestore and a static s
 5. In the `hafa.cc` DNS zone, add a `CNAME` record from `regionally` to `hafacc.github.io`.
 6. Deploy by running the deploy workflow at https://github.com/hafacc/regionally/actions/workflows/deploy.yml.
    Rules and indexes are not part of it: redeploy them with step 3.
+7. Deploy the functions with the rules, from the repo root:
+
+   ```sh
+   firebase deploy --only functions,firestore
+   ```
+
+   Its predeploy installs `functions/` and `web/`, lints and bundles the functions; the first deploy also turns on
+   the Cloud Functions, Cloud Build, Artifact Registry, Cloud Run and Cloud Scheduler APIs it needs.
 
 ### Making yourself an admin
 
@@ -128,6 +145,50 @@ someone with access to the Google Cloud project can.
    header.
 
 No service-account key is needed or kept in the repo. `bun rules` runs the script against the Auth emulator.
+
+### Results, once a day
+
+`dailyConsensus`, a scheduled function (2nd gen, in `functions/src/index.ts`), runs every day at 4:00 New York time.
+For each map and each number of regions from 2 to 7 it works out the consensus with the default options, as a first
+visit to the results would in the browser: the states' and the counties' ranked ways by the exact method (the counties
+by land area, moves kept nearby), and the points' map with the Median similarity. Each map and number of regions runs on its own worker thread. A map's results are written together, to
+`variants/{map}/consensus/{k}` (the states' too), with the number of answers, the time, the code version (a hash of the
+bundled analysis code) and how long each took. A map whose stored results already come from its current number of
+answers and this code version is skipped, so a deploy that changes the analysis works everything out again the next
+time.
+
+The functions don't copy the analysis: `functions/src/compute.ts` imports it from `web/src/lib`, and the build bundles
+it into `functions/lib/` with Bun, leaving out the Firebase SDKs, which Cloud Build installs from
+`functions/package.json`. The upload is `functions/` without `bun.lock`, the sources or `node_modules` (see `ignore` in
+`firebase.json`), so Cloud Build installs with npm, as it would for any Node function; with `bun.lock` there it would
+expect the Functions Framework among the dependencies. `functions/lib/` is uploaded, though git ignores it.
+
+With the default options the states' results read the stored result for the number of regions shown and show it as
+"Updated <date>, from N answers", working nothing out. Before the first run they are worked out in the browser, and so
+is everything else on the admin page: other options, a test, and the counties and points, whose stored results nothing
+reads for now.
+
+To run it by hand: admins get **Update the results now** on the admin page, under States, which calls
+`refreshConsensusNow`, a callable function that refuses anyone without the admin claim, and says what it did with each
+map, those that failed too. Or, with Google Cloud access to the project:
+
+```sh
+gcloud scheduler jobs run firebase-schedule-dailyConsensus-us-central1 --location=us-central1 --project=regionally-hafa
+```
+
+To try it locally, run `bun dev:emulated` in `web/`, answer, then run `bun consensus` in `functions/` and reload: it
+writes to the Firestore emulator only (`127.0.0.1:8080`, project `demo-regionally`). The emulators run no functions, so
+the admin page has no **Update the results now** there.
+
+Both functions run in `us-central1`, next to the database (nam5), with 8 CPUs and 4 GiB, one instance at a time. The
+scheduled run may take 30 minutes (Cloud Scheduler's limit), the callable an hour. On a laptop, with 1,000 synthetic
+answers per map (`bun measure 1000` in `functions/`) on 8 threads:
+
+| Map      | Time    | CPU     | Peak memory |
+| -------- | ------- | ------- | ----------- |
+| States   | 1 s     | 2 s     | 257 MB      |
+| Counties | 9 s     | 28 s    | 839 MB      |
+| Points   | 34 s    | 149 s   | 1.6 GB      |
 
 ## Keeping answers apart from accounts
 
@@ -161,6 +222,10 @@ with the records split over shards, since a county answer alone takes about 3.2 
   by people who have answered that map, and by admins.
 - `variants/{v}/meta/count` and `variants/{v}/meta/voted`: as `meta/count` and `meta/voted`, for that map alone.
 - `variants/{v}/voters/{key}`: the voted check, for that map alone.
+- `variants/{v}/consensus/{k}`, for the states too: the daily run's consensus for k regions (see
+  [Results, once a day](#results-once-a-day)): `{ kind: "ways", ways }`, the ranked ways as a digit per piece with
+  their losses, or `{ kind: "points", points, loss }`, with `answerCount`, `sampleSize`, `computedAt`, `version` and
+  `millis`. Readable by whoever may read that map's answers; only the function writes it, through the Admin SDK.
 
 While a map is admin only (the counties and the points, for now), every one of its documents is closed to anyone
 without the admin claim, and nobody may answer it, admins included.
@@ -211,11 +276,11 @@ and colored with Maryland, and its land area and population count toward Marylan
 
 ## Deploy
 
-`.github/workflows/build.yml` gates every push and PR: lint, unit tests, the rules tests on the emulators, and the
-static build. `deploy.yml` runs only by hand: it reuses the build with `upload-pages: true` and publishes `web/out` to
-GitHub Pages. `automerge.yml` squash-merges Dependabot PRs once the build passes. The site is served at
-`regionally.hafa.cc` (`web/static/CNAME`), at the root, so no `VITE_BASE_PATH`. Rules and indexes are deployed by hand
-(`firebase deploy --only firestore`).
+`.github/workflows/build.yml` gates every push and PR: lint (the functions' too), unit tests, the rules tests on the
+emulators, and the static build. `deploy.yml` runs only by hand: it reuses the build with `upload-pages: true` and
+publishes `web/out` to GitHub Pages. `automerge.yml` squash-merges Dependabot PRs once the build passes. The site is
+served at `regionally.hafa.cc` (`web/static/CNAME`), at the root, so no `VITE_BASE_PATH`. The functions, rules and
+indexes are deployed by hand (`firebase deploy --only functions,firestore`).
 
 ## License
 

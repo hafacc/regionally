@@ -1,0 +1,29 @@
+{
+  "private": true,
+  "name": "regionally-functions",
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "bun run scripts/build.ts",
+    "lint": "tsc --noEmit && biome check",
+    "fmt": "biome check --write",
+    "consensus": "bun run build && node lib/local.js",
+    "measure": "bun run build && node lib/measure.js",
+    "gcp-build": ""
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.4",
+    "@types/bun": "^1.4.4",
+    "@types/node": "^22.19.0",
+    "typescript": "~6.0.3"
+  }
+}

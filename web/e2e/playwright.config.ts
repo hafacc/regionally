@@ -26,6 +26,7 @@ export default defineConfig({
         "counties.e2e.ts",
         "points.e2e.ts",
         "admin.e2e.ts",
+        "stored.e2e.ts",
         "maps.e2e.ts",
         "once.e2e.ts",
       ],

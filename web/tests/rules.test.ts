@@ -31,6 +31,7 @@ import {
   utcDay,
   voterKey,
 } from "../src/lib/backend";
+import { consensusPath } from "../src/lib/consensus";
 import {
   readAnswers,
   SHARD_SIZES,
@@ -819,6 +820,79 @@ describe("firestore rules for the maps that are admin only", () => {
         await assertFails(getDoc(doc(database, store.records(1))));
         await assertFails(getDoc(doc(database, checks.vera)));
       }
+    }
+  });
+
+  it("shows each map's stored consensus to whoever may read its answers, and lets no client write it", async () => {
+    const stored = {
+      ways: [{ labels: ASSIGNMENT, loss: 0.5 }],
+      answerCount: 1,
+      sampleSize: 1,
+      computedAt: new Date(Date.UTC(2026, 11, 1)),
+      version: "0123456789ab",
+      millis: 1000,
+    };
+    const paths = Object.fromEntries(
+      [STATES_VARIANT, COUNTIES_VARIANT, POINTS_VARIANT].map((variant) => [
+        variant.id,
+        consensusPath(variant.id, 2),
+      ]),
+    );
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const database = context.firestore() as unknown as Firestore;
+      for (const path of Object.values(paths)) {
+        await setDoc(doc(database, path), stored);
+      }
+      await setDoc(doc(database, "variants/towns/consensus/2"), stored);
+    });
+    const vera = google("vera");
+    const admin = google("vadmin", true);
+    const readable = async (database: Firestore) =>
+      Object.fromEntries(
+        await Promise.all(
+          Object.entries(paths).map(async ([id, path]) => [
+            id,
+            await getDoc(doc(database, path)).then(
+              () => true,
+              () => false,
+            ),
+          ]),
+        ),
+      );
+    expect(await readable(signedOut())).toEqual({
+      states: false,
+      counties: false,
+      points: false,
+    });
+    expect(await readable(vera)).toEqual({
+      states: false,
+      counties: false,
+      points: false,
+    });
+    // A vote opens the states' results; the counties and the points are
+    // admin only, so their results are too.
+    await assertSucceeds(vote(vera, "vera", 2, ASSIGNMENT));
+    await assertFails(variantVote(vera, COUNTIES_VARIANT, "vera"));
+    expect(await readable(vera)).toEqual({
+      states: true,
+      counties: false,
+      points: false,
+    });
+    expect(await readable(admin)).toEqual({
+      states: true,
+      counties: true,
+      points: true,
+    });
+    await assertFails(getDoc(doc(admin, "variants/towns/consensus/2")));
+    for (const database of [vera, admin]) {
+      for (const path of Object.values(paths)) {
+        await assertFails(setDoc(doc(database, path), stored));
+        await assertFails(updateDoc(doc(database, path), { loss: 0 }));
+        await assertFails(deleteDoc(doc(database, path)));
+      }
+      await assertFails(
+        setDoc(doc(database, consensusPath("counties", 3)), stored),
+      );
     }
   });
 });
