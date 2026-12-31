@@ -5,6 +5,9 @@ import type { WeightKind } from "./maps";
 import type { TestAnswer } from "./state-answers";
 import type { VariantId } from "./variants";
 
+/** The points' default loss. */
+export const DEFAULT_POINTS_LOSS: PointsLossKind = "absolute";
+
 /**
  * How many times the points' search can start over with each loss; the map
  * kept is the best of the tries made. Each

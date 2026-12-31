@@ -7,6 +7,7 @@ import {
   paintTest,
   seedStates,
 } from "./accounts.ts";
+import { onScreen, PLACES } from "./points-map.ts";
 
 const DRAFT = `${"0".repeat(25)}${"1".repeat(25)}`;
 
@@ -58,6 +59,17 @@ const INPUTS: readonly {
         await page.mouse.up();
       }
       await page.getByRole("button", { name: "Fill the rest" }).click();
+    },
+  },
+  {
+    input: "Points",
+    heading: "Color the map into 2 regions with points",
+    paint: async (page) => {
+      for (const [x, y] of [PLACES.kansas, PLACES.alaska, PLACES.hawaii]) {
+        await page.mouse.click(...(await onScreen(page, x, y)));
+      }
+      await page.getByRole("button", { name: /^Light blue/ }).click();
+      await page.mouse.click(...(await onScreen(page, ...PLACES.ohio)));
     },
   },
 ];
@@ -150,20 +162,63 @@ test("an account paints with the same number of colors on every map", async ({
   await paintTest(page, 5, "States");
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("Paint the states into 5 regions");
-  await page.getByRole("button", { name: "Counties" }).click();
-  await page.getByRole("button", { name: "Paint a test" }).click();
-  await expect(title).toHaveText("Brush the counties into 5 regions");
+  for (const [input, heading] of [
+    ["Counties", "Brush the counties into 5 regions"],
+    ["Points", "Color the map into 5 regions with points"],
+  ] as const) {
+    await page.getByRole("button", { name: input }).click();
+    await page.getByRole("button", { name: "Paint a test" }).click();
+    await expect(title).toHaveText(heading);
+  }
   await page.getByRole("button", { name: "Close admin" }).click();
   await expect(title).toHaveText("Paint the states into 5 regions");
 });
 
 test("an admin picks how many colors a test has", async ({ page }) => {
-  await paintTest(page, 3, "States");
+  await paintTest(page, 3, "Points");
   const title = page.getByRole("heading", { level: 1 });
   const counts = page.getByRole("group", { name: "Regions" });
   const count = counts.locator("[aria-pressed=true]");
   const pick = (picked: string) =>
     counts.getByRole("button", { name: picked }).click();
+  const map = page.getByTestId("point-map");
+  await expect(count).toHaveText("3");
+  for (const [place, color] of [
+    [PLACES.kansas, /^Orange/],
+    [PLACES.ohio, /^Light blue/],
+    [PLACES.alaska, /^Green/],
+  ] as const) {
+    await page.getByRole("button", { name: color }).click();
+    await page.mouse.click(...(await onScreen(page, place[0], place[1])));
+  }
+
+  // More colors change nothing; fewer clear what had the dropped ones, until undone.
+  await pick("7");
+  await expect(title).toHaveText("Color the map into 7 regions with points");
+  await expect(map).toHaveAttribute("data-points", "3");
+  await pick("2");
+  await expect(title).toHaveText("Color the map into 2 regions with points");
+  await expect(map).toHaveAttribute("data-points", "2");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(map).toHaveAttribute("data-points", "3");
+  await expect(count).toHaveText("7");
+  // Only undoing a change of the number changes it back.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(count).toHaveText("3");
+  await expect(map).toHaveAttribute("data-points", "3");
+  await pick("7");
+  await page.mouse.click(...(await onScreen(page, ...PLACES.hawaii)));
+  await expect(map).toHaveAttribute("data-points", "4");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(map).toHaveAttribute("data-points", "3");
+  await expect(count).toHaveText("7");
+
+  // Kept with the unfinished test.
+  await page.reload();
+  await openAdmin(page, "Points");
+  await page.getByRole("button", { name: "Paint a test" }).click();
+  await expect(count).toHaveText("7");
+
   // The states' own answers have at most 4 colors; the results take the test's 7.
   await seedStates(page);
   await page.evaluate(
@@ -216,19 +271,24 @@ test("an admin picks how many colors a test has", async ({ page }) => {
 
 test("nobody else sees the admin page or another map", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText(/count(y|ies)/i)).toHaveCount(0);
+  await expect(page.getByText(/count(y|ies)|points/i)).toHaveCount(0);
   await page.evaluate(
     ([idKey, googleId]) => localStorage.setItem(idKey, googleId),
     [GOOGLE_ID_KEY, googleIdDealt(2)],
   );
   await page.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page.getByTestId("painted")).toBeVisible();
-  await expect(page.getByText(/count(y|ies)/i)).toHaveCount(0);
+  await expect(page.getByText(/count(y|ies)|points/i)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Admin" })).toHaveCount(0);
   await expect(page.locator("header a")).toHaveCount(1);
+  for (const path of ["/counties/", "/points/"]) {
+    await page.goto(path);
+    await expect(page.getByTestId("county-map")).toHaveCount(0);
+    await expect(page.getByTestId("point-map")).toHaveCount(0);
+  }
 });
 
-for (const input of ["States", "Counties"] as const) {
+for (const input of ["States", "Counties", "Points"] as const) {
   test(`painting the ${input.toLowerCase()} fits a desktop window without scrolling`, async ({
     page,
   }) => {

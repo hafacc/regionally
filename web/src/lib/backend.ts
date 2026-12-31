@@ -1,4 +1,5 @@
 import { COUNTIES_MAP, MAX_COLORS, MIN_COLORS, STATES_MAP } from "./maps";
+import { decodePoints } from "./points";
 import type { Variant, VariantId } from "./variants";
 
 /** Someone signed in. */
@@ -29,7 +30,10 @@ export interface StoredAnswer {
   id: string;
   /** How many colors they were dealt. */
   colorCount: number;
-  /** The painting: one color digit per piece in the map's `pieceIds` order. */
+  /**
+   * The painting: one color digit per piece in the map's `pieceIds` order,
+   * or for the points, `encodePoints`' string.
+   */
   assignment: string;
   /** The UTC day it was submitted, as that midnight in milliseconds. */
   day: number;
@@ -146,7 +150,9 @@ export function encodeRecord(answer: StoredAnswer): string {
 
 /** The answer in a stored record, or null if it doesn't parse. */
 export function decodeRecord(record: string): StoredAnswer | null {
-  const match = /^(\d+):([2-7]):([0-6]+):(\d{4})(\d{2})(\d{2})$/.exec(record);
+  const match = /^(\d+):([2-7]):([0-9a-g]+):(\d{4})(\d{2})(\d{2})$/.exec(
+    record,
+  );
   if (!match) {
     return null;
   } else {
@@ -171,10 +177,14 @@ export function paintingFits(
   variantId: VariantId,
   assignment: string,
 ): boolean {
-  const map = variantId === "states" ? STATES_MAP : COUNTIES_MAP;
-  return (
-    /^[0-6]+$/.test(assignment) && assignment.length === map.pieceIds.length
-  );
+  if (variantId === "points") {
+    return decodePoints(assignment) !== null;
+  } else {
+    const map = variantId === "states" ? STATES_MAP : COUNTIES_MAP;
+    return (
+      /^[0-6]+$/.test(assignment) && assignment.length === map.pieceIds.length
+    );
+  }
 }
 
 /** The answers among a records document's `records` that parse and fit the variant. */

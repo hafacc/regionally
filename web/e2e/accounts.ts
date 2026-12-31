@@ -16,7 +16,7 @@ export function googleIdDealt(count: number): string {
 }
 
 /** What the admin page can show. */
-export type Input = "States" | "Counties";
+export type Input = "States" | "Counties" | "Points";
 
 /** Open the admin page on `input`, from the page an admin lands on. */
 export async function openAdmin(page: Page, input: Input): Promise<void> {

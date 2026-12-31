@@ -1,5 +1,5 @@
 /** Which map an answer paints. */
-export type VariantId = "states" | "counties";
+export type VariantId = "states" | "counties" | "points";
 
 /**
  * One way to paint the US, with its own answers: one vote per Google account
@@ -44,5 +44,19 @@ export const COUNTIES_VARIANT: Variant = {
   adminOnly: true,
 };
 
+/** Colored points that blend into regions, whatever the states. */
+export const POINTS_VARIANT: Variant = {
+  id: "points",
+  label: "Points",
+  paintTitle: (regionCount) =>
+    `Color the map into ${regionCount} regions with points`,
+  voterSuffix: ":regionally-voter:points",
+  adminOnly: true,
+};
+
 /** Every variant, in the order the admin page lists them. */
-export const VARIANTS: readonly Variant[] = [STATES_VARIANT, COUNTIES_VARIANT];
+export const VARIANTS: readonly Variant[] = [
+  STATES_VARIANT,
+  COUNTIES_VARIANT,
+  POINTS_VARIANT,
+];

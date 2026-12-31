@@ -1,6 +1,7 @@
 import { paintingFits } from "./backend";
 import type { MapInfo } from "./maps";
 import { UNPAINTED } from "./palette";
+import { decodePoints, encodePoints, type MapPoint, pointsFit } from "./points";
 import type { PaintedMap } from "./share";
 import type { TestAnswer } from "./state-answers";
 import type { VariantId } from "./variants";
@@ -104,6 +105,28 @@ export function writeTestDraft(
   keep(testDraftKey(uid, map.id), `${colorCount}-${writeColors(colors)}`);
 }
 
+/** An admin's unfinished test of the points kept on this device. */
+export function readPointsTestDraft(
+  uid: string,
+): { colorCount: number; points: MapPoint[] } | null {
+  const kept = readCounted(testDraftKey(uid, "points"));
+  if (!kept) return null;
+  const [colorCount, text] = kept;
+  const points = decodePoints(text);
+  return points && pointsFit(points, colorCount)
+    ? { colorCount, points }
+    : null;
+}
+
+/** Keep an unfinished test of the points on this device; a failure is ignored. */
+export function writePointsTestDraft(
+  uid: string,
+  colorCount: number,
+  points: readonly MapPoint[],
+): void {
+  keep(testDraftKey(uid, "points"), `${colorCount}-${encodePoints(points)}`);
+}
+
 /** Remove a draft from this device. */
 export function deleteDraft(key: string): void {
   try {
@@ -188,7 +211,11 @@ export function readTest(uid: string, variantId: VariantId): TestAnswer | null {
     if (!assignment || !paintingFits(variantId, assignment)) return null;
     const colorCount = Number(count);
     const countsAs = TEST_COUNTS.find((choice) => choice === Number(times));
-    return Array.from(assignment, Number).every((color) => color < colorCount)
+    const colors =
+      variantId === "points"
+        ? (decodePoints(assignment) ?? []).map(({ color }) => color)
+        : Array.from(assignment, Number);
+    return colors.every((color) => color < colorCount)
       ? { colorCount, assignment, ...(countsAs && { countsAs }) }
       : null;
   } catch {

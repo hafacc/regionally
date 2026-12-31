@@ -22,7 +22,7 @@ number of colors and day) and the results, with more options: the fast method, r
 population, near-identical splits grouped, and every pair of states together counted the same, however small their
 region. Nothing else on the site mentions it, and anyone else has only the states.
 
-A switch on the admin page picks the **input** to try: the states, or the counties, which aren't open yet. Each shows
+A switch on the admin page picks the **input** to try: the states, or one of two maps that aren't open yet. Each shows
 the results of the states' answers as answers to that map, and **Paint a test** adds one more: **Submit test** counts the
 painting as one more answer and shows it beside the results. A test starts with the account's number of colors, and the
 admin can pick another, 2 to 7; going down clears what had the colors dropped, which Undo takes back. **Test counts
@@ -37,6 +37,19 @@ the admin's own answer, which they give on the site as anyone does.
   answer each county has its state's color. The results count land by area, with one more option: letting the search
   move each county into any region rather than only nearby ones. Its maps have state lines over fainter county lines,
   and only state lines when small.
+- **Points**: put down up to 60 points in your colors, over state lines drawn only to find your way, and drag, recolor
+  or delete them; the colors spread between them as you go. Alaska, Hawaii and the lower 48 each take their colors from
+  their own points alone, on their own land. A color's share of a place is how much of the land the place would take
+  from that color's points if it were a point itself (natural-neighbor weights), so a point's own spot is its color,
+  land closed in by points of one color is that color, and the colors blend between points of different colors. In a
+  states answer each state is one point at its center, or its largest piece of land's when that is off its land. The
+  results are a points map too, by **Similarity**: Median or Mean, with each region picked at least three quarters its
+  color on 2% of the land or more. State lines are drawn over it and over a test's map. Points that don't show, those
+  whose removal changes no color's share anywhere on land by more than 0.02, are left out when either is drawn, and only
+  then: answers, tests and everything worked out from them keep every point. Median's search starts
+  twice, from points all over the land and from the answer closest to all the others, and keeps the better map. Mean has
+  **Tries**, how many times its search starts over, each from another place, keeping the best map: 1, 3, 5 or 9. More
+  carry on from what fewer found. The map goes up once, when every start is done.
 
 A bar shows how far along a map is that takes more than a moment to work out; the map before it stays up, faded, until
 the new one is final.
@@ -139,16 +152,17 @@ again, up to 12 times, while the account still hasn't voted; 30 people submittin
 through. A signed-in person learns whether they've voted by reading `voters/{their key}`, which never exists and which
 the rules allow only when the key is in `meta/voted`; nobody else's key is shown.
 
-Counties keep the same three documents, and the same voter check, apart under `variants/counties/`, with the records
-split over shards, since a county answer alone takes about 3.2 KB:
+Counties and points keep the same three documents, and the same voter check, apart under `variants/{counties,points}/`,
+with the records split over shards, since a county answer alone takes about 3.2 KB:
 
 - `variants/{v}/shards/{i}`: `{ records }`, answers `i·size + 1` to `(i + 1)·size` in order, 250 to a shard for the
-  counties, about 800 KB. A county record holds one digit per county in sorted-FIPS order. Readable by people who have
-  answered that map, and by admins.
+  counties and 1,500 for the points (a points answer takes at most about 560 bytes), about 800 KB either way. A county
+  record holds one digit per county in sorted-FIPS order; a points record holds its points, 9 characters each. Readable
+  by people who have answered that map, and by admins.
 - `variants/{v}/meta/count` and `variants/{v}/meta/voted`: as `meta/count` and `meta/voted`, for that map alone.
 - `variants/{v}/voters/{key}`: the voted check, for that map alone.
 
-While a map is admin only (the counties, for now), every one of its documents is closed to anyone
+While a map is admin only (the counties and the points, for now), every one of its documents is closed to anyone
 without the admin claim, and nobody may answer it, admins included.
 
 A vote there appends to the shard its number falls in, and the rules check it as above: the shard's records are the old
@@ -184,8 +198,8 @@ What this doesn't hide:
 - **Shared links.** A link holds the sharer's map, so anyone who gets it and can read the answers can tell which
   answer is the sharer's.
 - **Size.** Each of `meta/answers` and the voted maps is one document, capped at 1 MiB by Firestore. A record or a key
-  takes about 70 bytes, so the states fill up at about 14,000 answers, and the voted map caps the counties at
-  about 14,000 answers too, their shards notwithstanding. At the cap every vote is refused, and the paint
+  takes about 70 bytes, so the states fill up at about 14,000 answers, and the voted map caps the counties and the
+  points at about 14,000 answers each, their shards notwithstanding. At the cap every vote is refused, and the paint
   page says the answer store is full; going further would mean splitting the voted map too. Votes are also limited to
   about one a second, Firestore's sustained rate for one document.
 

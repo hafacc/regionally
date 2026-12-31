@@ -26,12 +26,12 @@ import { STATES_VARIANT, type Variant, type VariantId } from "./variants";
 
 /**
  * How many answers each shard of a variant holds, as `shardSize` in the
- * rules: about 800 KB of records, under Firestore's 1 MiB a document. A
- * county record is about 3.2 KB.
+ * rules: about 800 KB of records either way, under Firestore's 1 MiB a
+ * document. A county record is about 3.2 KB; a points record at most 560 B.
  */
 export const SHARD_SIZES: Readonly<
   Record<Exclude<VariantId, "states">, number>
-> = { counties: 250 };
+> = { counties: 250, points: 1500 };
 
 /** Where one variant's documents are, as paths. */
 interface Store {

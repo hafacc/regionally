@@ -63,7 +63,7 @@ function cutOff(page: Page): Promise<string[]> {
   });
 }
 
-for (const input of ["States", "Counties"] as const) {
+for (const input of ["States", "Counties", "Points"] as const) {
   test(`nothing is cut off painting the ${input.toLowerCase()} on a small phone`, async ({
     page,
   }) => {

@@ -97,7 +97,7 @@ describe("maps", () => {
   });
 
   it("never deals an account another number of colors", async () => {
-    // Worked out before the counties existed.
+    // Worked out before the counties and points existed.
     const dealt = await Promise.all(
       ["person0", "person1", "person2", "person3"].map(colorCountFor),
     );

@@ -6,6 +6,8 @@
   import CountyPaintView from "#lib/components/county-paint-view.svelte";
   import GroupMap from "#lib/components/group-map.svelte";
   import PaintView from "#lib/components/paint-view.svelte";
+  import PointPaintView from "#lib/components/point-paint-view.svelte";
+  import PointResults from "#lib/components/point-results.svelte";
   import ResultsView, {
     type ResultsDrawing,
   } from "#lib/components/results-view.svelte";
@@ -20,9 +22,15 @@
     testDraftKey,
     writeTest,
   } from "#lib/drafts.ts";
+  import { type LandAtlas, loadLandAtlas } from "#lib/land-atlas.ts";
   import { decodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { backend } from "#lib/session.svelte.ts";
-  import { combinedAnswers, type TestAnswer } from "#lib/state-answers.ts";
+  import {
+    combinedAnswers,
+    loadStatePlaces,
+    type StatePlaces,
+    type TestAnswer,
+  } from "#lib/state-answers.ts";
   import { STATES_VARIANT, VARIANTS, type VariantId } from "#lib/variants.ts";
 
   let {
@@ -41,6 +49,8 @@
   let input = $state<VariantId>("states");
   let atlas = $state.raw<Atlas | null>(null);
   let countyAtlas = $state.raw<CountyAtlas | null>(null);
+  let land = $state.raw<LandAtlas | null>(null);
+  let places = $state.raw<StatePlaces | null>(null);
   let answers = $state.raw<StoredAnswer[] | null>(null);
   let tab = $state<"results" | "answers">("results");
   let shownCount = $state(PAGE_SIZE);
@@ -55,11 +65,13 @@
   let tests = $state.raw<Record<VariantId, TestAnswer | null>>({
     states: null,
     counties: null,
+    points: null,
   });
   $effect.pre(() => {
     tests = {
       states: readTest(account.uid, "states"),
       counties: readTest(account.uid, "counties"),
+      points: readTest(account.uid, "points"),
     };
   });
   const options = $state({
@@ -74,9 +86,10 @@
   }
 
   $effect(() => {
-    loadAtlas()
-      .then((loaded) => {
-        atlas = loaded;
+    Promise.all([loadAtlas(), loadStatePlaces()])
+      .then(([loadedAtlas, loadedPlaces]) => {
+        atlas = loadedAtlas;
+        places = loadedPlaces;
       })
       .catch(mapFailed);
   });
@@ -86,6 +99,12 @@
       loadCountyAtlas()
         .then((loaded) => {
           countyAtlas = loaded;
+        })
+        .catch(mapFailed);
+    } else if (input === "points") {
+      loadLandAtlas()
+        .then((loaded) => {
+          land = loaded;
         })
         .catch(mapFailed);
     }
@@ -109,16 +128,20 @@
   });
 
   const test = $derived(tests[input]);
-  const combined = $derived(answers && combinedAnswers(input, answers, test));
+  const combined = $derived(
+    answers && places ? combinedAnswers(input, answers, test, places) : null,
+  );
   const drawing = $derived.by((): ResultsDrawing | null => {
     if (input === "states") {
       return atlas && { kind: "states", atlas };
-    } else {
+    } else if (input === "counties") {
       return countyAtlas && { kind: "counties", atlas: countyAtlas };
+    } else {
+      return null;
     }
   });
   const testMap = $derived(
-    test
+    test && input !== "points"
       ? {
           groupCount: test.colorCount,
           labels: decodeAssignment(test.assignment),
@@ -197,8 +220,14 @@
 {#if painting === input}
   {#if input === "states"}
     <PaintView {account} test={testPainting} bind:colorCount={paintedCount} />
-  {:else}
+  {:else if input === "counties"}
     <CountyPaintView
+      {account}
+      test={testPainting}
+      bind:colorCount={paintedCount}
+    />
+  {:else}
+    <PointPaintView
       {account}
       test={testPainting}
       bind:colorCount={paintedCount}
@@ -285,7 +314,11 @@
   {:else}
     <!-- A newly painted test or another map starts the results over. -->
     {#key `${input} ${test?.colorCount} ${test?.assignment}`}
-      {#if drawing}
+      {#if input === "points"}
+        {#if land}
+          <PointResults {atlas} {land} answers={combined} {test} />
+        {/if}
+      {:else if drawing}
         {#if testMap}
           <ConsensusCompare
             {drawing}

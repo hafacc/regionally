@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type Input, openAdmin, paintTest, seedStates } from "./accounts.ts";
+import { encodePoints, PLACES } from "./points-map.ts";
 
 /** What the recorder has seen since it was last emptied. */
 interface Seen {
@@ -92,6 +93,12 @@ async function shownSince(page: Page): Promise<Seen> {
   return seen;
 }
 
+const [west, east] = [300, 800].map((x) => ({ x, y: 250 }));
+const [alaska, hawaii] = [PLACES.alaska, PLACES.hawaii].map(([x, y]) => ({
+  x,
+  y,
+}));
+
 /** Each input, and tests of it with 2 and with 3 colors. */
 const INPUTS: readonly {
   input: Input;
@@ -107,6 +114,21 @@ const INPUTS: readonly {
     input: "Counties",
     two: "01".repeat(1571),
     three: `${"012".repeat(1047)}0`,
+  },
+  {
+    input: "Points",
+    two: encodePoints([
+      { ...west, color: 0 },
+      { ...east, color: 1 },
+      { ...alaska, color: 0 },
+      { ...hawaii, color: 0 },
+    ]),
+    three: encodePoints([
+      { ...west, color: 0 },
+      { ...east, color: 1 },
+      { ...alaska, color: 2 },
+      { ...hawaii, color: 0 },
+    ]),
   },
 ];
 
@@ -155,6 +177,33 @@ for (const { input, two, three } of INPUTS) {
     expect(counted.results).toHaveLength(1);
     expect(counted.results[0]).toContain("counted 50 times");
     expect(counted.beside.length).toBeLessThanOrEqual(1);
+
+    if (input === "Points") {
+      // Changing your mind leaves both as they were.
+      await page.getByRole("button", { name: "Mean" }).click();
+      await page.waitForTimeout(1000);
+      await page.getByRole("button", { name: "Median" }).click();
+      const unchanged = await shownSince(page);
+      expect([unchanged.results, unchanged.beside]).toEqual([[], []]);
+
+      // Mean, then more tries of it.
+      await page.getByRole("button", { name: "Mean" }).click();
+      const mean = await shownSince(page);
+      expect(mean.results).toHaveLength(1);
+      expect(mean.beside).toHaveLength(1);
+      await page
+        .getByRole("group", { name: "Tries" })
+        .getByRole("button", { name: "3" })
+        .click();
+      await expect(page.getByTestId("progress").first()).toContainText(
+        /Try [23] of 3\. /,
+      );
+      const tried = await shownSince(page);
+      expect(tried.results.length).toBeLessThanOrEqual(1);
+      expect(tried.beside.length).toBeLessThanOrEqual(1);
+      await page.getByRole("button", { name: "Median" }).click();
+      await shownSince(page);
+    }
 
     // A new test, with another number of colors.
     await keep(draftKey, `2-${two}`);
