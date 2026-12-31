@@ -6,38 +6,153 @@ import {
 } from "firebase/auth";
 import {
   arrayUnion,
+  type DocumentSnapshot,
   doc,
   type Firestore,
   getDoc,
+  getDocFromCache,
   runTransaction,
 } from "firebase/firestore";
 import type { Account, Backend, StoredAnswer } from "./backend";
-import { answersInRecords, encodeRecord, utcDay, voterKey } from "./backend";
+import {
+  answersInRecords,
+  encodeRecord,
+  requireAnswerable,
+  utcDay,
+  voterKey,
+} from "./backend";
 import { auth, db, errorCode } from "./firebase";
+import { STATES_VARIANT, type Variant, type VariantId } from "./variants";
+
+/**
+ * How many answers each shard of a variant holds, as `shardSize` in the
+ * rules: about 800 KB of records, under Firestore's 1 MiB a document. A
+ * county record is about 3.2 KB.
+ */
+export const SHARD_SIZES: Readonly<
+  Record<Exclude<VariantId, "states">, number>
+> = { counties: 250 };
+
+/** Where one variant's documents are, as paths. */
+interface Store {
+  /** `{ count }`, the number of answers. */
+  count: string;
+  /** `{ voters }`, every voter's key. */
+  voted: string;
+  /** The never-stored document whose read says whether `key` has voted. */
+  voter(key: string): string;
+  /** The document holding answer `n`'s record (from 1), in `{ records }`. */
+  records(n: number): string;
+  /** How many answers one records document holds; the states' only one holds them all. */
+  shardSize: number;
+}
+
+/**
+ * A variant's documents: the states' at the top level, as before there
+ * were variants; the others' under `variants/{id}`, with the records over
+ * `shards/{0, 1, …}`.
+ */
+export function storeOf(variant: Variant): Store {
+  if (variant.id === "states") {
+    return {
+      count: "meta/count",
+      voted: "meta/voted",
+      voter: (key) => `voters/${key}`,
+      records: () => "meta/answers",
+      shardSize: Number.POSITIVE_INFINITY,
+    };
+  } else {
+    const root = `variants/${variant.id}`;
+    const shardSize = SHARD_SIZES[variant.id];
+    return {
+      count: `${root}/meta/count`,
+      voted: `${root}/meta/voted`,
+      voter: (key) => `${root}/voters/${key}`,
+      records: (n) => `${root}/shards/${Math.floor((n - 1) / shardSize)}`,
+      shardSize,
+    };
+  }
+}
+
+/** The answers in a records document that parse and fit the variant. */
+function answersIn(
+  variant: Variant,
+  snapshot: DocumentSnapshot,
+): StoredAnswer[] {
+  return answersInRecords(variant.id, snapshot.data()?.records ?? []);
+}
+
+/**
+ * A full shard, from this device's cache when it holds it full, since a
+ * full shard never changes; otherwise from the server.
+ */
+async function fullShard(
+  database: Firestore,
+  path: string,
+  size: number,
+): Promise<DocumentSnapshot> {
+  try {
+    const cached = await getDocFromCache(doc(database, path));
+    if ((cached.data()?.records?.length ?? 0) >= size) return cached;
+  } catch {
+    // Not in the cache.
+  }
+  return getDoc(doc(database, path));
+}
+
+/**
+ * Every answer to a variant. The states' are one read. Another variant's
+ * are a read of its count, then of each shard: the last from the server,
+ * the full ones before it from the cache once read.
+ */
+export async function readAnswers(
+  database: Firestore,
+  variant: Variant,
+): Promise<StoredAnswer[]> {
+  const store = storeOf(variant);
+  if (variant.id === "states") {
+    return answersIn(variant, await getDoc(doc(database, store.records(1))));
+  }
+  const countSnapshot = await getDoc(doc(database, store.count));
+  const count: number = countSnapshot.data()?.count ?? 0;
+  const shardCount = Math.ceil(count / store.shardSize);
+  const shards = await Promise.all(
+    Array.from({ length: shardCount }, (_, shard) => {
+      const path = store.records(shard * store.shardSize + 1);
+      return shard < shardCount - 1
+        ? fullShard(database, path, store.shardSize)
+        : getDoc(doc(database, path));
+    }),
+  );
+  return shards.flatMap((snapshot) => answersIn(variant, snapshot));
+}
 
 /**
  * Firebase: Google sign-in, and answers kept apart from who gave them.
+ * Each variant (`storeOf`) keeps three documents and a voter check:
  *
- * - `meta/answers`: `{ records }`, every answer as an `encodeRecord` string
- *   (its number, number of colors, painting and UTC day, nothing about who
- *   gave it), in the order they came in. One document, so the results cost
- *   one read. Voters and admins may read it.
- * - `meta/count`: `{ count }`, the number of answers; anyone signed in may
- *   read it, to number the next one.
- * - `meta/voted`: `{ voters }`, a map whose keys are every voter's
- *   `voterKey`. No client may read it, admins included.
+ * - records: every answer as an `encodeRecord` string (its number, number
+ *   of colors, painting and UTC day, nothing about who gave it), in the
+ *   order they came in. The states' in `meta/answers`, one document, so
+ *   their results cost one read; the others' over `variants/{id}/shards/{i}`
+ *   of `SHARD_SIZES` answers each. Voters in that variant and admins may
+ *   read them.
+ * - count: `{ count }`, the number of answers; anyone signed in may read
+ *   it, to number the next one.
+ * - voted: `{ voters }`, a map whose keys are every voter's `voterKey`. No
+ *   client may read it, admins included.
  *
  * A vote is one transaction writing all three, and the rules accept it only
  * if the count goes up by exactly one, the records gain exactly that answer
- * and only the caller's key is added, so each account answers once.
- * Afterwards nothing ties a key to an answer; only someone watching writes
- * land one by one could pair them. Signed-in people learn whether they've
- * voted by asking for `voters/{their key}`, which the rules allow only to
- * those whose key is in `meta/voted`.
+ * and only the caller's key is added, so each account answers once in each
+ * variant. Afterwards nothing ties a key to an answer; only someone
+ * watching writes land one by one could pair them. Signed-in people learn
+ * whether they've voted by asking for the voter check's document under
+ * their key, which the rules allow only to those whose key is in voted.
  *
- * The answers given before sharing existed are also each tied to their
- * account in `own/{uid}`, `{ record }`, readable only by that account and
- * written only by `scripts/restore-own-answers.ts`.
+ * The states answers given before sharing existed are also each tied to
+ * their account in `own/{uid}`, `{ record }`, readable only by that account
+ * and written only by `scripts/restore-own-answers.ts`.
  *
  * Admins carry an `admin: true` custom claim, set with
  * `scripts/set-admin.ts`.
@@ -70,24 +185,31 @@ export function firestoreBackend(): Backend {
     signOut() {
       return signOut(auth());
     },
-    async status(account: Account) {
+    async status(account: Account, variant: Variant) {
       const user = auth().currentUser;
       const [voted, token] = await Promise.all([
-        hasVoted(db(), account.googleId),
+        hasVoted(db(), variant, account.googleId),
         user?.uid === account.uid ? user.getIdTokenResult() : null,
       ]);
       return { voted, admin: token?.claims.admin === true };
     },
-    async submit(account: Account, colorCount: number, assignment: string) {
-      await submitVote(db(), account.googleId, colorCount, assignment);
+    async submit(
+      account: Account,
+      variant: Variant,
+      colorCount: number,
+      assignment: string,
+    ) {
+      requireAnswerable(variant);
+      await submitVote(db(), variant, account.googleId, colorCount, assignment);
     },
-    async answers() {
-      const snapshot = await getDoc(doc(db(), "meta", "answers"));
-      return answersInRecords(snapshot.data()?.records ?? []);
+    answers(variant: Variant) {
+      return readAnswers(db(), variant);
     },
     async ownAnswer(account: Account) {
       const snapshot = await getDoc(doc(db(), "own", account.uid));
-      const [answer] = answersInRecords([snapshot.data()?.record]);
+      const [answer] = answersInRecords(STATES_VARIANT.id, [
+        snapshot.data()?.record,
+      ]);
       return answer ?? null;
     },
   };
@@ -97,8 +219,9 @@ export function firestoreBackend(): Backend {
 const VOTE_ATTEMPTS = 12;
 
 /**
- * Save the Google account `googleId`'s one answer as the next one in order, with its voter key, in
- * one transaction; resolves to the answer's id.
+ * Save the Google account `googleId`'s one answer to `variant` as the next
+ * one in order, with its voter key, in one transaction; resolves to the
+ * answer's id.
  *
  * When someone else's vote takes the number first, the rules turn this one
  * down as permission denied rather than as a conflict Firestore would retry,
@@ -107,18 +230,25 @@ const VOTE_ATTEMPTS = 12;
  */
 export async function submitVote(
   database: Firestore,
+  variant: Variant,
   googleId: string,
   colorCount: number,
   assignment: string,
 ): Promise<string> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await voteOnce(database, googleId, colorCount, assignment);
+      return await voteOnce(
+        database,
+        variant,
+        googleId,
+        colorCount,
+        assignment,
+      );
     } catch (error) {
       if (
         errorCode(error) !== "permission-denied" ||
         attempt >= VOTE_ATTEMPTS ||
-        (await hasVoted(database, googleId))
+        (await hasVoted(database, variant, googleId))
       ) {
         throw error;
       }
@@ -131,12 +261,14 @@ export async function submitVote(
 
 async function voteOnce(
   database: Firestore,
+  variant: Variant,
   googleId: string,
   colorCount: number,
   assignment: string,
 ): Promise<string> {
-  const key = await voterKey(googleId);
-  const countRef = doc(database, "meta", "count");
+  const key = await voterKey(googleId, variant);
+  const store = storeOf(variant);
+  const countRef = doc(database, store.count);
   return runTransaction(database, async (transaction) => {
     const current = await transaction.get(countRef);
     const next = (current.exists() ? current.data().count : 0) + 1;
@@ -148,12 +280,12 @@ async function voteOnce(
     };
     transaction.set(countRef, { count: next });
     transaction.set(
-      doc(database, "meta", "answers"),
+      doc(database, store.records(next)),
       { records: arrayUnion(encodeRecord(answer)) },
       { merge: true },
     );
     transaction.set(
-      doc(database, "meta", "voted"),
+      doc(database, store.voted),
       { voters: { [key]: true } },
       { merge: true },
     );
@@ -162,15 +294,18 @@ async function voteOnce(
 }
 
 /**
- * Whether an account has voted: the rules let it read `voters/{its key}`
- * (which never exists) only if its key is in `meta/voted`.
+ * Whether an account has voted in a variant: the rules let it read its
+ * voter check (which never exists) only if its key is in the voted map.
  */
 async function hasVoted(
   database: Firestore,
+  variant: Variant,
   googleId: string,
 ): Promise<boolean> {
   try {
-    await getDoc(doc(database, "voters", await voterKey(googleId)));
+    await getDoc(
+      doc(database, storeOf(variant).voter(await voterKey(googleId, variant))),
+    );
     return true;
   } catch (error) {
     if (errorCode(error) === "permission-denied") {

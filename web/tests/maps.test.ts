@@ -16,6 +16,7 @@ import {
   STATE_IDS,
   STATES_MAP,
 } from "../src/lib/maps";
+import { VARIANTS } from "../src/lib/variants";
 
 describe("maps", () => {
   it("covers exactly the counties us-atlas draws", () => {
@@ -92,6 +93,28 @@ describe("maps", () => {
         { length: MAX_COLORS - MIN_COLORS + 1 },
         (_, index) => MIN_COLORS + index,
       ),
+    );
+  });
+
+  it("never deals an account another number of colors", async () => {
+    // Worked out before the counties existed.
+    const dealt = await Promise.all(
+      ["person0", "person1", "person2", "person3"].map(colorCountFor),
+    );
+    expect(dealt).toEqual([2, 3, 3, 7]);
+  });
+
+  it("lists the same admin only maps as the security rules", () => {
+    const rules = readFileSync(
+      new URL("../../firebase/firestore.rules", import.meta.url),
+      "utf8",
+    );
+    const [, listed] =
+      /function adminOnly\(v\) \{\s*return v in \[(.*)\];/.exec(rules) ?? [];
+    expect(listed).toBe(
+      VARIANTS.filter((variant) => variant.adminOnly)
+        .map((variant) => `'${variant.id}'`)
+        .join(", "),
     );
   });
 

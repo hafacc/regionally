@@ -1,8 +1,14 @@
 <script lang="ts" module>
   import type { Atlas } from "../atlas";
+  import type { CountyAtlas } from "../county-atlas";
 
-  /** What the results' maps are drawn from. */
-  export type ResultsDrawing = { kind: "states"; atlas: Atlas };
+  /**
+   * What the results' maps are drawn from: the states, or the counties, with
+   * the state lines drawn faintly.
+   */
+  export type ResultsDrawing =
+    | { kind: "states"; atlas: Atlas }
+    | { kind: "counties"; atlas: CountyAtlas };
 </script>
 
 <script lang="ts">
@@ -20,6 +26,7 @@
     type ResultsOptions,
   } from "../consensus";
   import {
+    COUNTIES_MAP,
     MAX_COLORS,
     MIN_COLORS,
     STATES_MAP,
@@ -60,15 +67,25 @@
     onready?: () => void;
   } = $props();
 
+  const states = $derived(drawing.kind === "states");
+  const map = $derived(states ? STATES_MAP : COUNTIES_MAP);
   const pieceNames = $derived(
-    shapesFor(STATES_MAP, drawing.atlas).map(({ name }) => name),
+    drawing.kind === "states"
+      ? shapesFor(map, drawing.atlas).map(({ name }) => name)
+      : drawing.atlas.names,
   );
   // Only numbers of regions someone has painted: past the most colors any
   // answer used, a result would be the method's guess, not anyone's view.
+  // The counties need every color dealt used.
   const mostColors = $derived(
     Math.min(
       MAX_COLORS,
-      Math.max(0, ...answers.map(({ assignment }) => new Set(assignment).size)),
+      Math.max(
+        0,
+        ...answers.map(({ assignment, colorCount }) =>
+          states ? new Set(assignment).size : colorCount,
+        ),
+      ),
     ),
   );
   const groupChoices = $derived(
@@ -195,11 +212,15 @@
         : `Option ${shownNumber} for ${resultGroupCount} regions`;
     return version > 0 ? `${split}, version ${version + 1}` : split;
   });
+  // Named while they're few; on the counties, counted past that.
   const contestedNames = $derived.by(() => {
     if (!shownGroup) return "";
-    return new Intl.ListFormat("en-US").format(
-      pieceNames.filter((_, piece) => shownGroup.options[piece].length > 1),
+    const names = pieceNames.filter(
+      (_, piece) => shownGroup.options[piece].length > 1,
     );
+    return names.length <= 4 || states
+      ? new Intl.ListFormat("en-US").format(names)
+      : `${names.length.toLocaleString()} counties`;
   });
 
   function choose(index: number): void {
@@ -229,6 +250,19 @@
       ]}
       bind:value={nearIdentical}
     />
+    {#if !states}
+      <Segmented
+        label="County moves"
+        choices={[
+          ["anywhere", "Anywhere"],
+          ["nearby", "Nearby only"],
+        ]}
+        bind:value={
+          () => (options.nearbyMoves ? "nearby" : "anywhere"),
+          (moves) => (options.nearbyMoves = moves === "nearby")
+        }
+      />
+    {/if}
     <Segmented
       label="Small regions"
       choices={[
@@ -240,7 +274,7 @@
     <Segmented
       label="Region size by"
       choices={WEIGHT_KIND_IDS.map(
-        (kind) => [kind, weightLabel(kind)] as const,
+        (kind) => [kind, weightLabel(kind, map)] as const,
       )}
       bind:value={options.weightKind}
     />

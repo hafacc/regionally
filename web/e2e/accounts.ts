@@ -15,13 +15,24 @@ export function googleIdDealt(count: number): string {
     .trim();
 }
 
-/** Open the admin page, from the page an admin lands on. */
-export async function openAdmin(page: Page): Promise<void> {
+/** What the admin page can show. */
+export type Input = "States" | "Counties";
+
+/** Open the admin page on `input`, from the page an admin lands on. */
+export async function openAdmin(page: Page, input: Input): Promise<void> {
   await page.getByRole("button", { name: "Admin", exact: true }).click();
+  await page
+    .getByRole("group", { name: "Input" })
+    .getByRole("button", { name: input })
+    .click();
 }
 
-/** Sign in as an admin dealt `colors` colors, and start a test. */
-export async function paintTest(page: Page, colors: number): Promise<void> {
+/** Sign in as an admin dealt `colors` colors, and start a test on `input`. */
+export async function paintTest(
+  page: Page,
+  colors: number,
+  input: Input,
+): Promise<void> {
   await page.goto("/");
   await page.evaluate(
     ([idKey, googleId]) => {
@@ -31,7 +42,7 @@ export async function paintTest(page: Page, colors: number): Promise<void> {
     [GOOGLE_ID_KEY, googleIdDealt(colors)],
   );
   await page.getByRole("button", { name: "Sign in with Google" }).click();
-  await openAdmin(page);
+  await openAdmin(page, input);
   await page.getByRole("button", { name: "Paint a test" }).click();
 }
 

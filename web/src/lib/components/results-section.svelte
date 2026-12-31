@@ -7,6 +7,7 @@
   import { loadOwnAnswer } from "#lib/own-answer.ts";
   import { backend, session } from "#lib/session.svelte.ts";
   import type { PaintedMap } from "#lib/share.ts";
+  import { STATES_VARIANT } from "#lib/variants.ts";
 
   let {
     account,
@@ -42,7 +43,7 @@
         onready?.();
       });
     backend
-      .answers()
+      .answers(STATES_VARIANT)
       .then((loaded) => {
         answers = loaded;
       })

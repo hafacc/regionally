@@ -12,9 +12,9 @@ const EDGES = [
   ["Florida", 795, 520],
 ] as const;
 
-/** Sign in as an admin with other people's answers and a test. */
+/** Sign in as an admin with other people's answers and a test on every map. */
 async function seedTests(page: Page): Promise<void> {
-  await paintTest(page, 2);
+  await paintTest(page, 2, "States");
   await seedStates(page);
   await page.evaluate(
     (states) =>
@@ -138,7 +138,7 @@ test("the results' maps are pictures that name what's pointed at", async ({
   page,
 }) => {
   await seedTests(page);
-  await openAdmin(page);
+  await openAdmin(page, "States");
   const sizes = await pictureSizes(page);
   // The test and the consensus beside it, the best split, then the ways to pick from.
   expect(sizes.slice(0, 3)).toEqual([LARGE, LARGE, LARGE]);
@@ -172,17 +172,29 @@ test("the results' maps are pictures that name what's pointed at", async ({
 
 test("only the map covers the page behind a picture", async ({ page }) => {
   await seedTests(page);
-  await openAdmin(page);
+  await openAdmin(page, "States");
   await pictureSizes(page);
   const pictures = page.locator("[data-map-image] img");
   await checkSeeThrough(page, [pictures.first(), pictures.last()]);
+});
+
+test("the counties results are pictures too", async ({ page }) => {
+  await seedTests(page);
+  await openAdmin(page, "Counties");
+  const names = page.getByTestId("named");
+  const pictures = page.locator("[data-map-image] img");
+  expect((await pictureSizes(page))[0]).toBe(LARGE);
+  await checkSeeThrough(page, [pictures.first(), pictures.last()]);
+  await page.mouse.move(...(await placeOn(pictures.first(), ...COLORADO)));
+  await expect(names).toHaveText([/^\s*\S.*, Colorado\s+· /]);
+  await checkName(page, pictures.first());
 });
 
 test("grouped splits are numbered in order, as their titles say", async ({
   page,
 }) => {
   await seedTests(page);
-  await openAdmin(page);
+  await openAdmin(page, "States");
   await page
     .getByRole("group", { name: "Regions" })
     .getByRole("button", { name: "2", exact: true })
@@ -209,7 +221,7 @@ test("grouped splits are numbered in order, as their titles say", async ({
 test("the splash lifts for the progress bar when the work is slow", async ({
   page,
 }) => {
-  await paintTest(page, 2);
+  await paintTest(page, 2, "States");
   await seedStates(page);
   await page.evaluate(() => {
     localStorage.setItem("regionally:local:admins", "[]");
@@ -248,7 +260,7 @@ test("a picture is drawn with its heading, and can be saved right after", async 
     HTMLCanvasElement.prototype.toBlob = () => {};
   });
   await seedTests(page);
-  await openAdmin(page);
+  await openAdmin(page, "States");
   await pictureSizes(page);
   const cards = page.getByTestId("ways").getByRole("button");
   for (const [turn, wait] of [300, 2500, 300, 8000].entries()) {
@@ -306,13 +318,13 @@ test("a browser without off-page canvases still makes the pictures", async ({
     Reflect.deleteProperty(window, "OffscreenCanvas");
   });
   await seedTests(page);
-  await openAdmin(page);
+  await openAdmin(page, "States");
   expect((await pictureSizes(page))[0]).toBe(LARGE);
 });
 
 test("the splits' cards are the color of their pictures", async ({ page }) => {
   await seedTests(page);
-  await openAdmin(page);
+  await openAdmin(page, "States");
   await pictureSizes(page);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
@@ -341,7 +353,7 @@ test("the splits' cards are the color of their pictures", async ({ page }) => {
 test("near-identical splits are titled as the split they are versions of", async ({
   page,
 }) => {
-  await paintTest(page, 2);
+  await paintTest(page, 2, "States");
   // Two answers a state apart, so either is as close to both.
   await page.evaluate(() => {
     const answers = [25, 24].map((first, index) => ({
@@ -353,7 +365,7 @@ test("near-identical splits are titled as the split they are versions of", async
     localStorage.setItem("regionally:local:answers", JSON.stringify(answers));
   });
   await page.reload();
-  await openAdmin(page);
+  await openAdmin(page, "States");
   await page.getByRole("button", { name: "Grouped" }).click();
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
   const heading = page.getByTestId("answer-count").locator("xpath=../h2");

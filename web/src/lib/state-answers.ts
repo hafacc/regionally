@@ -1,7 +1,27 @@
 import { answerHash } from "./analysis/sample";
 import type { StoredAnswer } from "./backend";
 import type { ResultsAnswer } from "./consensus";
+import { COUNTIES_MAP, STATE_IDS, statePieceOf } from "./maps";
 import type { VariantId } from "./variants";
+
+const STATE_OF_COUNTY = COUNTIES_MAP.pieceIds.map((fips) =>
+  STATE_IDS.indexOf(statePieceOf(fips)),
+);
+
+/**
+ * A states answer as an answer to another map: on the counties, each takes
+ * its state's color.
+ */
+export function stateAnswerAs(
+  variantId: VariantId,
+  assignment: string,
+): string {
+  if (variantId === "states") {
+    return assignment;
+  } else {
+    return STATE_OF_COUNTY.map((state) => assignment[state]).join("");
+  }
+}
 
 /**
  * An id for a test: another for every painting and for everything it can
@@ -35,10 +55,11 @@ export interface TestPainting {
 }
 
 /**
- * Every answer, with the test, if there is one, as one answer more, counted
- * as many times as it says.
+ * Every states answer as an answer to another map, with the test, if there
+ * is one, as one answer more, counted as many times as it says.
  */
 export function combinedAnswers(
+  variantId: VariantId,
   answers: readonly StoredAnswer[],
   test: TestAnswer | null,
 ): ResultsAnswer[] {
@@ -46,12 +67,13 @@ export function combinedAnswers(
     ...answer,
     // An early answer may leave a dealt color unused.
     colorCount: new Set(answer.assignment).size,
+    assignment: stateAnswerAs(variantId, answer.assignment),
   }));
   return test
     ? [
         ...converted,
         {
-          id: testAnswerId("states", test),
+          id: testAnswerId(variantId, test),
           day: 0,
           ...test,
           countsAs: test.countsAs ?? 1,

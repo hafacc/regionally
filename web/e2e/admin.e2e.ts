@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   GOOGLE_ID_KEY,
   googleIdDealt,
+  type Input,
   openAdmin,
   paintTest,
   seedStates,
@@ -11,7 +12,7 @@ const DRAFT = `${"0".repeat(25)}${"1".repeat(25)}`;
 
 /** Each input: its title for 2 colors, and how to finish a test on it. */
 const INPUTS: readonly {
-  input: string;
+  input: Input;
   heading: string;
   paint: (page: Page) => Promise<void>;
 }[] = [
@@ -33,16 +34,42 @@ const INPUTS: readonly {
       await expect(page.getByTestId("named")).toHaveCount(0);
     },
   },
+  {
+    input: "Counties",
+    heading: "Brush the counties into 2 regions",
+    paint: async (page) => {
+      const box = await page.getByTestId("county-map").boundingBox();
+      if (!box) throw new Error("no map");
+      for (const [color, from] of [
+        [/^Orange/, 0.3],
+        [/^Light blue/, 0.6],
+      ] as const) {
+        await page.getByRole("button", { name: color }).click();
+        await page.mouse.move(
+          box.x + box.width * from,
+          box.y + box.height * 0.45,
+        );
+        await page.mouse.down();
+        await page.mouse.move(
+          box.x + box.width * (from + 0.1),
+          box.y + box.height * 0.45,
+          { steps: 8 },
+        );
+        await page.mouse.up();
+      }
+      await page.getByRole("button", { name: "Fill the rest" }).click();
+    },
+  },
 ];
 
 for (const { input, heading, paint } of INPUTS) {
   test(`an admin tests the ${input.toLowerCase()} with the states' answers, repaints and removes it`, async ({
     page,
   }) => {
-    await paintTest(page, 2);
+    await paintTest(page, 2, input);
     await seedStates(page);
     await page.reload();
-    await openAdmin(page);
+    await openAdmin(page, input);
 
     // The states' answers alone, until there is a test.
     const count = page.getByTestId("answer-count");
@@ -68,7 +95,7 @@ for (const { input, heading, paint } of INPUTS) {
 
     // Kept over a reload, and apart from the answers.
     await page.reload();
-    await openAdmin(page);
+    await openAdmin(page, input);
     await expect(count).toHaveText("From 30 answers and your test", {
       timeout: 120_000,
     });
@@ -90,7 +117,7 @@ for (const { input, heading, paint } of INPUTS) {
     const countedOften = "From 30 answers and your test, counted 50 times";
     await expect(count).toHaveText(countedOften, { timeout: 120_000 });
     await page.reload();
-    await openAdmin(page);
+    await openAdmin(page, input);
     await expect(count).toHaveText(countedOften, { timeout: 120_000 });
 
     // Repainting starts from the test; Back leaves it as it was.
@@ -117,8 +144,21 @@ for (const { input, heading, paint } of INPUTS) {
   });
 }
 
+test("an account paints with the same number of colors on every map", async ({
+  page,
+}) => {
+  await paintTest(page, 5, "States");
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("Paint the states into 5 regions");
+  await page.getByRole("button", { name: "Counties" }).click();
+  await page.getByRole("button", { name: "Paint a test" }).click();
+  await expect(title).toHaveText("Brush the counties into 5 regions");
+  await page.getByRole("button", { name: "Close admin" }).click();
+  await expect(title).toHaveText("Paint the states into 5 regions");
+});
+
 test("an admin picks how many colors a test has", async ({ page }) => {
-  await paintTest(page, 3);
+  await paintTest(page, 3, "States");
   const title = page.getByRole("heading", { level: 1 });
   const counts = page.getByRole("group", { name: "Regions" });
   const count = counts.locator("[aria-pressed=true]");
@@ -131,7 +171,7 @@ test("an admin picks how many colors a test has", async ({ page }) => {
     `7-${"0123456".repeat(8).slice(0, 50)}`,
   );
   await page.reload();
-  await openAdmin(page);
+  await openAdmin(page, "States");
   await expect(
     page.getByRole("heading", { name: "Best split into 7 regions" }),
   ).toBeVisible({ timeout: 120_000 });
@@ -159,30 +199,42 @@ test("an admin picks how many colors a test has", async ({ page }) => {
   await expect(count).toHaveText("7");
   await expect(page.getByRole("button", { name: /^Pink/ })).toContainText("7");
 
+  // The counties the same, from the number dealt.
+  await page.getByRole("button", { name: "Counties" }).click();
+  await page.getByRole("button", { name: "Paint a test" }).click();
+  await expect(count).toHaveText("3");
+  await pick("6");
+  await expect(title).toHaveText("Brush the counties into 6 regions");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(count).toHaveText("3");
+
   // A vote has the number dealt.
   await page.getByRole("button", { name: "Close admin" }).click();
   await expect(title).toHaveText("Paint the states into 3 regions");
   await expect(counts).toHaveCount(0);
 });
 
-test("nobody else sees the admin page", async ({ page }) => {
+test("nobody else sees the admin page or another map", async ({ page }) => {
   await page.goto("/");
+  await expect(page.getByText(/count(y|ies)/i)).toHaveCount(0);
   await page.evaluate(
     ([idKey, googleId]) => localStorage.setItem(idKey, googleId),
     [GOOGLE_ID_KEY, googleIdDealt(2)],
   );
   await page.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page.getByTestId("painted")).toBeVisible();
+  await expect(page.getByText(/count(y|ies)/i)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Admin" })).toHaveCount(0);
   await expect(page.locator("header a")).toHaveCount(1);
 });
 
-for (const { input } of INPUTS) {
+for (const input of ["States", "Counties"] as const) {
   test(`painting the ${input.toLowerCase()} fits a desktop window without scrolling`, async ({
     page,
   }) => {
-    await paintTest(page, 3);
+    await paintTest(page, 3, input);
     const map = page.getByRole("application");
+    const inputs = page.getByRole("group", { name: "Input" });
     await expect(map).toBeVisible();
     for (const height of [900, 800]) {
       await page.setViewportSize({ width: 1440, height });
@@ -208,7 +260,13 @@ for (const { input } of INPUTS) {
         expect(box?.height ?? 0).toBeGreaterThan(height * 0.6);
       }
     }
+    // Starting left the choice of input where it was.
+    const before = await inputs.boundingBox();
+    await page.getByRole("button", { name: "Back" }).click();
+    expect(await inputs.boundingBox()).toEqual(before);
+
     // A window too short for a map scrolls.
+    await page.getByRole("button", { name: "Paint a test" }).click();
     await page.setViewportSize({ width: 1440, height: 500 });
     await expect.poll(async () => (await map.boundingBox())?.height).toBe(320);
   });

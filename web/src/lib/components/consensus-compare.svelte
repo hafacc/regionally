@@ -9,7 +9,7 @@
     type ResultsAnswer,
     type ResultsOptions,
   } from "../consensus";
-  import { STATES_MAP } from "../maps";
+  import { COUNTIES_MAP, STATES_MAP } from "../maps";
   import { type Comparison, compareMaps, type PaintedMap } from "../share";
   import CompareCard from "./compare-card.svelte";
   import MapImage from "./map-image.svelte";
@@ -35,15 +35,20 @@
     options?: ResultsOptions;
   } = $props();
 
-  // The state pointed at, on both maps.
+  // The state or county pointed at, on both maps.
   let named = $state<number | null>(null);
 
-  // Most states named before the rest are only counted.
+  // Most pieces named before the rest are only counted.
   const MAX_NAMED = 8;
+  const pieces = $derived(drawing.kind);
   const names = $derived(
-    shapesFor(STATES_MAP, drawing.atlas).map(({ name }) => name),
+    drawing.kind === "states"
+      ? shapesFor(STATES_MAP, drawing.atlas).map(({ name }) => name)
+      : drawing.atlas.names,
   );
-  const total = STATES_MAP.pieceIds.length;
+  const total = $derived(
+    (drawing.kind === "states" ? STATES_MAP : COUNTIES_MAP).pieceIds.length,
+  );
 
   // undefined: not worked out yet; null: no consensus to set beside it.
   let consensus = $state.raw<Comparison | null | undefined>(undefined);
@@ -85,19 +90,26 @@
   const differingNames = $derived.by(() => {
     if (!consensus) return "";
     const differing = consensus.differing.map((piece) => names[piece]);
+    // A county's name has a comma of its own.
+    if (drawing.kind === "counties") {
+      const rest = differing.length - MAX_NAMED;
+      return `${differing.slice(0, MAX_NAMED).join("; ")}${rest > 0 ? `; and ${rest.toLocaleString("en-US")} more` : ""}`;
+    }
     return differing.length <= MAX_NAMED
       ? new Intl.ListFormat("en-US").format(differing)
-      : `${differing.slice(0, MAX_NAMED).join(", ")} and ${differing.length - MAX_NAMED} more`;
+      : `${differing.slice(0, MAX_NAMED).join(", ")} and ${(differing.length - MAX_NAMED).toLocaleString("en-US")} more`;
   });
   const matches = $derived(
-    `${test ? "Your test matches the consensus" : "Your map matches the consensus"} on all ${total} states.`,
+    `${test ? "Your test matches the consensus" : "Your map matches the consensus"} on all ${total.toLocaleString("en-US")} ${pieces}.`,
   );
   const agrees = $derived(
     test
       ? "Your test agrees with the consensus on"
       : "Your map agrees with the consensus on",
   );
-  const share = $derived(`${consensus?.agree ?? 0} of ${total}`);
+  const share = $derived(
+    `${(consensus?.agree ?? 0).toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`,
+  );
   const consensusCaption = $derived(
     `The consensus ${mine.groupCount} regions, in your colors`,
   );
@@ -142,7 +154,7 @@
         {#if consensus.differing.length === 0}
           {matches}
         {:else}
-          {agrees} <strong>{share}</strong> states.
+          {agrees} <strong>{share}</strong> {pieces}.
         {/if}
       </p>
       {#if consensus.differing.length > 0}
@@ -150,7 +162,7 @@
       {/if}
     </div>
   {/if}
-  {#if consensus !== undefined && !test}
+  {#if consensus !== undefined && !test && drawing.kind === "states"}
     <ShareButton {mine} />
   {/if}
 </CompareCard>

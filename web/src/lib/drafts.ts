@@ -185,7 +185,7 @@ export function readTest(uid: string, variantId: VariantId): TestAnswer | null {
     const kept = localStorage.getItem(testKey(uid, variantId)) ?? "";
     const [, count, times, assignment] =
       /^([2-7])(?:x(\d+))?-(.+)$/.exec(kept) ?? [];
-    if (!assignment || !paintingFits(assignment)) return null;
+    if (!assignment || !paintingFits(variantId, assignment)) return null;
     const colorCount = Number(count);
     const countsAs = TEST_COUNTS.find((choice) => choice === Number(times));
     return Array.from(assignment, Number).every((color) => color < colorCount)

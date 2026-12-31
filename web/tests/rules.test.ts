@@ -31,8 +31,18 @@ import {
   utcDay,
   voterKey,
 } from "../src/lib/backend";
-import { submitVote } from "../src/lib/firestore-backend";
-import { STATES_MAP } from "../src/lib/maps";
+import {
+  readAnswers,
+  SHARD_SIZES,
+  storeOf,
+  submitVote,
+} from "../src/lib/firestore-backend";
+import { COUNTIES_MAP, STATES_MAP } from "../src/lib/maps";
+import {
+  COUNTIES_VARIANT,
+  STATES_VARIANT,
+  type Variant,
+} from "../src/lib/variants";
 
 // Run through the Firestore emulator with `bun rules`; without it the whole
 // file is skipped, so a plain `bun test` passes.
@@ -40,6 +50,17 @@ const emulated = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 const describe = emulated ? bunDescribe : bunDescribe.skip;
 
 let testEnv: RulesTestEnvironment;
+
+/** The rules as deployed. */
+const RULES = readFileSync(
+  new URL("../../firebase/firestore.rules", import.meta.url),
+  "utf8",
+);
+/** The rules with every map open to all, to check how the closed ones will take votes. */
+const OPEN_RULES = RULES.replace(
+  /(function adminOnly\(v\) \{\s*return) v in \[.*\];/,
+  "$1 false;",
+);
 
 /** The test accounts, each with the number of colors its Google id is dealt. */
 const ACCOUNTS: Record<string, number> = {
@@ -74,17 +95,23 @@ function googleId(name: string): string {
 
 /** The voter key of the test account `name`. */
 function keyOf(name: string): Promise<string> {
-  return voterKey(googleId(name));
+  return voterKey(googleId(name), STATES_VARIANT);
 }
 
-/** `submitVote` as the test account `name`. */
+/** `submitVote` to the states as the test account `name`. */
 function vote(
   database: Firestore,
   name: string,
   colorCount: number,
   assignment: string,
 ): Promise<string> {
-  return submitVote(database, googleId(name), colorCount, assignment);
+  return submitVote(
+    database,
+    STATES_VARIANT,
+    googleId(name),
+    colorCount,
+    assignment,
+  );
 }
 
 /**
@@ -177,27 +204,26 @@ async function storedRecords(): Promise<string[]> {
   return records;
 }
 
+// The emulator is slow to answer at first.
+beforeAll(async () => {
+  if (!emulated) return;
+  setLogLevel("silent");
+  testEnv = await initializeTestEnvironment({
+    projectId: "demo-regionally-rules",
+    firestore: { rules: RULES },
+  });
+}, 30_000);
+
+afterAll(async () => {
+  await testEnv?.cleanup();
+});
+
 describe("firestore rules", () => {
-  // The emulator is slow to answer at first.
   beforeAll(async () => {
-    setLogLevel("silent");
     for (const [uid, count] of Object.entries(ACCOUNTS)) {
       googleIds.set(uid, await googleIdDealt(uid, count));
     }
-    testEnv = await initializeTestEnvironment({
-      projectId: "demo-regionally-rules",
-      firestore: {
-        rules: readFileSync(
-          new URL("../../firebase/firestore.rules", import.meta.url),
-          "utf8",
-        ),
-      },
-    });
   }, 30_000);
-
-  afterAll(async () => {
-    await testEnv?.cleanup();
-  });
 
   beforeEach(async () => {
     await testEnv.clearFirestore();
@@ -437,5 +463,316 @@ describe("firestore rules", () => {
     await assertFails(setDoc(doc(google("alice"), "own", "alice"), { record }));
     await assertFails(setDoc(doc(google("bob"), "own", "bob"), { record }));
     await assertFails(deleteDoc(doc(google("alice"), "own", "alice")));
+  });
+});
+
+/** The variants stored in shards, by id. */
+const SHARDED: readonly Variant[] = [COUNTIES_VARIANT];
+
+/** Test accounts for the sharded variants, each dealt 2 colors. */
+const VARIANT_ACCOUNTS = ["vera", "walt", "xena", "vadmin"];
+
+const COUNTY_PAINTING = COUNTIES_MAP.pieceIds
+  .map((_, index) => index % 2)
+  .join("");
+/** A well-formed painting for 2 colors in `variant`. */
+function paintingFor(variant: Variant): string {
+  return variant.id === "states" ? ASSIGNMENT : COUNTY_PAINTING;
+}
+
+/** Answer `n`'s record in `variant`, with `overrides`. */
+function variantRecord(
+  variant: Variant,
+  n: number,
+  overrides: { colorCount?: number; assignment?: string } = {},
+): string {
+  return encodeRecord({
+    id: String(n),
+    colorCount: overrides.colorCount ?? 2,
+    assignment: overrides.assignment ?? paintingFor(variant),
+    day: utcDay(Date.now()),
+  });
+}
+
+/**
+ * A hand-made vote batch in `variant`: `records` appended (default answer
+ * n's) to `shard` (default the one answer n belongs in), the count set to n
+ * and the caller's key added.
+ */
+async function variantBatch(
+  database: Firestore,
+  variant: Variant,
+  name: string,
+  n: number,
+  options: { records?: string[]; shard?: string } = {},
+) {
+  const store = storeOf(variant);
+  const batch = writeBatch(database);
+  batch.set(
+    doc(database, options.shard ?? store.records(n)),
+    {
+      records: arrayUnion(...(options.records ?? [variantRecord(variant, n)])),
+    },
+    { merge: true },
+  );
+  batch.set(doc(database, store.count), { count: n });
+  batch.set(
+    doc(database, store.voted),
+    { voters: { [await voterKey(googleId(name), variant)]: true } },
+    { merge: true },
+  );
+  return batch.commit();
+}
+
+/** `submitVote` to `variant` as the test account `name`. */
+function variantVote(
+  database: Firestore,
+  variant: Variant,
+  name: string,
+): Promise<string> {
+  return submitVote(database, variant, googleId(name), 2, paintingFor(variant));
+}
+
+/** The records in one of `variant`'s shards, past the rules. */
+async function storedShard(variant: Variant, shard: number): Promise<string[]> {
+  let records: string[] = [];
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const snapshot = await getDoc(
+      doc(
+        context.firestore() as unknown as Firestore,
+        `variants/${variant.id}/shards/${shard}`,
+      ),
+    );
+    records = snapshot.data()?.records ?? [];
+  });
+  return records;
+}
+
+/** Store `count` answers to `variant` as if `count` others had voted, past the rules. */
+async function seedAnswers(variant: Variant, count: number): Promise<void> {
+  const store = storeOf(variant);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const database = context.firestore() as unknown as Firestore;
+    const shards = new Map<string, string[]>();
+    for (let n = 1; n <= count; n++) {
+      const path = store.records(n);
+      shards.set(path, [
+        ...(shards.get(path) ?? []),
+        variantRecord(variant, n),
+      ]);
+    }
+    for (const [path, records] of shards) {
+      await setDoc(doc(database, path), { records });
+    }
+    await setDoc(doc(database, store.count), { count });
+    await setDoc(doc(database, store.voted), {
+      voters: Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [`SEEDED${index}`, true]),
+      ),
+    });
+  });
+}
+
+describe("firestore rules for the other maps, once open", () => {
+  let closedEnv: RulesTestEnvironment;
+
+  beforeAll(async () => {
+    for (const name of VARIANT_ACCOUNTS) {
+      googleIds.set(name, await googleIdDealt(name, 2));
+    }
+    expect(OPEN_RULES).not.toBe(RULES);
+    closedEnv = testEnv;
+    testEnv = await initializeTestEnvironment({
+      projectId: "demo-regionally-rules-open",
+      firestore: { rules: OPEN_RULES },
+    });
+  }, 30_000);
+
+  afterAll(async () => {
+    await testEnv?.cleanup();
+    testEnv = closedEnv;
+  });
+
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+  }, 30_000);
+
+  it("takes one vote per account in each map, each counted apart", async () => {
+    const vera = google("vera");
+    await assertSucceeds(vote(vera, "vera", 2, ASSIGNMENT));
+    for (const variant of SHARDED) {
+      expect(await variantVote(vera, variant, "vera")).toBe("1");
+      await assertFails(variantVote(vera, variant, "vera"));
+      await assertFails(variantBatch(vera, variant, "vera", 2));
+    }
+    const walt = google("walt");
+    expect(await variantVote(walt, COUNTIES_VARIANT, "walt")).toBe("2");
+    expect(await storedShard(COUNTIES_VARIANT, 0)).toHaveLength(2);
+    expect(await storedRecords()).toHaveLength(1);
+    // Each map's voter check answers for that map alone.
+    const check = async (database: Firestore, variant: Variant) =>
+      getDoc(
+        doc(
+          database,
+          storeOf(variant).voter(await voterKey(googleId("walt"), variant)),
+        ),
+      );
+    await assertSucceeds(check(walt, COUNTIES_VARIANT));
+    await assertFails(check(walt, STATES_VARIANT));
+  });
+
+  it("fills a shard to the end, then starts the next one", {
+    timeout: 60_000,
+  }, async () => {
+    const size = SHARD_SIZES.counties;
+    await seedAnswers(COUNTIES_VARIANT, size - 1);
+    expect(await variantVote(google("vera"), COUNTIES_VARIANT, "vera")).toBe(
+      String(size),
+    );
+    const walt = google("walt");
+    // Answer 251 can't go in the full shard, nor start its shard with more.
+    await assertFails(
+      variantBatch(walt, COUNTIES_VARIANT, "walt", size + 1, {
+        shard: storeOf(COUNTIES_VARIANT).records(1),
+      }),
+    );
+    await assertFails(
+      variantBatch(walt, COUNTIES_VARIANT, "walt", size + 1, {
+        records: [
+          variantRecord(COUNTIES_VARIANT, size),
+          variantRecord(COUNTIES_VARIANT, size + 1),
+        ],
+      }),
+    );
+    expect(await variantVote(walt, COUNTIES_VARIANT, "walt")).toBe(
+      String(size + 1),
+    );
+    expect(await storedShard(COUNTIES_VARIANT, 0)).toHaveLength(size);
+    expect(await storedShard(COUNTIES_VARIANT, 1)).toEqual([
+      variantRecord(COUNTIES_VARIANT, size + 1),
+    ]);
+    const answers = await readAnswers(walt, COUNTIES_VARIANT);
+    expect(answers.map((answer) => answer.id)).toEqual(
+      Array.from({ length: size + 1 }, (_, index) => String(index + 1)),
+    );
+    expect(answers.at(-1)?.assignment).toBe(COUNTY_PAINTING);
+  });
+
+  it("refuses malformed county records", async () => {
+    const vera = google("vera");
+    for (const assignment of [
+      COUNTY_PAINTING.slice(1),
+      `${COUNTY_PAINTING}0`,
+      `2${COUNTY_PAINTING.slice(1)}`,
+      `x${COUNTY_PAINTING.slice(1)}`,
+      "0".repeat(COUNTIES_MAP.pieceIds.length),
+      ASSIGNMENT,
+    ]) {
+      await assertFails(
+        variantBatch(vera, COUNTIES_VARIANT, "vera", 1, {
+          records: [variantRecord(COUNTIES_VARIANT, 1, { assignment })],
+        }),
+      );
+    }
+    await assertFails(
+      variantBatch(vera, COUNTIES_VARIANT, "vera", 1, {
+        records: [variantRecord(COUNTIES_VARIANT, 1, { colorCount: 3 })],
+      }),
+    );
+    await assertSucceeds(variantBatch(vera, COUNTIES_VARIANT, "vera", 1));
+  });
+
+  it("refuses maps it doesn't know and parts of a vote alone", async () => {
+    const vera = google("vera");
+    const other = { ...COUNTIES_VARIANT, id: "towns" } as unknown as Variant;
+    const write = writeBatch(vera);
+    write.set(doc(vera, "variants/towns/shards/0"), {
+      records: [variantRecord(COUNTIES_VARIANT, 1)],
+    });
+    write.set(doc(vera, "variants/towns/meta/count"), { count: 1 });
+    write.set(doc(vera, "variants/towns/meta/voted"), {
+      voters: { [await voterKey(googleId("vera"), other)]: true },
+    });
+    await assertFails(write.commit());
+    await assertFails(
+      setDoc(doc(vera, storeOf(COUNTIES_VARIANT).count), { count: 1 }),
+    );
+    await assertFails(
+      setDoc(doc(vera, storeOf(COUNTIES_VARIANT).records(1)), {
+        records: [variantRecord(COUNTIES_VARIANT, 1)],
+      }),
+    );
+  });
+});
+
+describe("firestore rules for the maps that are admin only", () => {
+  beforeAll(async () => {
+    for (const name of VARIANT_ACCOUNTS) {
+      googleIds.set(name, await googleIdDealt(name, 2));
+    }
+  }, 30_000);
+
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+  }, 30_000);
+
+  it("takes answers from nobody, admins included, and still takes theirs on the states", {
+    timeout: 60_000,
+  }, async () => {
+    const closed = SHARDED.filter((variant) => variant.adminOnly);
+    expect(closed.map((variant) => variant.id)).toEqual(["counties"]);
+    const admin = google("vadmin", true);
+    for (const variant of closed) {
+      const store = storeOf(variant);
+      for (const [database, name] of [
+        [admin, "vadmin"],
+        [google("vera"), "vera"],
+      ] as const) {
+        await assertFails(variantVote(database, variant, name));
+        await assertFails(variantBatch(database, variant, name, 1));
+        await assertFails(setDoc(doc(database, store.count), { count: 1 }));
+        await assertFails(
+          setDoc(doc(database, store.voted), {
+            voters: { [await voterKey(googleId(name), variant)]: true },
+          }),
+        );
+      }
+      expect(await storedShard(variant, 0)).toEqual([]);
+    }
+    await assertSucceeds(vote(admin, "vadmin", 2, ASSIGNMENT));
+  });
+
+  it("lets only admins read them", { timeout: 30_000 }, async () => {
+    for (const variant of SHARDED) {
+      await testEnv.clearFirestore();
+      await seedAnswers(variant, 1);
+      const store = storeOf(variant);
+      const admin = google("vadmin", true);
+      const vera = google("vera");
+      // As if both had answered before the map closed.
+      const checks = {
+        vadmin: store.voter(await voterKey(googleId("vadmin"), variant)),
+        vera: store.voter(await voterKey(googleId("vera"), variant)),
+      };
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        await setDoc(
+          doc(context.firestore() as unknown as Firestore, store.voted),
+          {
+            voters: {
+              [await voterKey(googleId("vadmin"), variant)]: true,
+              [await voterKey(googleId("vera"), variant)]: true,
+            },
+          },
+        );
+      });
+      expect(await readAnswers(admin, variant)).toHaveLength(1);
+      await assertSucceeds(getDoc(doc(admin, checks.vadmin)));
+      await assertFails(getDoc(doc(admin, store.voted)));
+      for (const database of [vera, signedOut()]) {
+        await assertFails(getDoc(doc(database, store.count)));
+        await assertFails(getDoc(doc(database, store.records(1))));
+        await assertFails(getDoc(doc(database, checks.vera)));
+      }
+    }
   });
 });

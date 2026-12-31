@@ -30,6 +30,7 @@ import {
   decodeRecord,
   voterKey,
 } from "../src/lib/backend";
+import { STATES_VARIANT } from "../src/lib/variants";
 import { defaultProject } from "./default-project";
 
 /** An account as the pairing needs it. */
@@ -79,7 +80,7 @@ export async function pairAccounts(
   });
   const voted: AccountFacts[] = [];
   for (const account of accounts) {
-    if (voters.has(await voterKey(account.googleId))) {
+    if (voters.has(await voterKey(account.googleId, STATES_VARIANT))) {
       voted.push(account);
     }
   }

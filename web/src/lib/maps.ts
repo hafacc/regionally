@@ -144,10 +144,13 @@ export const WEIGHT_KIND_IDS: readonly WeightKind[] = [
   "population",
 ];
 
-/** What the page calls a weighting. */
-export function weightLabel(kind: WeightKind): string {
+/** What the page calls a weighting, on a map of states or of counties. */
+export function weightLabel(
+  kind: WeightKind,
+  map: MapInfo = STATES_MAP,
+): string {
   if (kind === "count") {
-    return "States";
+    return map.name;
   } else {
     return kind === "area" ? "Land area" : "Population";
   }

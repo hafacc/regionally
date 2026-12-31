@@ -1,4 +1,5 @@
-import { MAX_COLORS, MIN_COLORS, STATES_MAP } from "./maps";
+import { COUNTIES_MAP, MAX_COLORS, MIN_COLORS, STATES_MAP } from "./maps";
+import type { Variant, VariantId } from "./variants";
 
 /** Someone signed in. */
 export interface Account {
@@ -14,9 +15,9 @@ export interface Account {
   name: string;
 }
 
-/** Where an account stands. */
+/** Where an account stands in one variant. */
 export interface AccountStatus {
-  /** Whether they have submitted their one answer. */
+  /** Whether they have submitted their one answer to it. */
   voted: boolean;
   /** Whether their account carries the `admin` custom claim. */
   admin: boolean;
@@ -28,7 +29,7 @@ export interface StoredAnswer {
   id: string;
   /** How many colors they were dealt. */
   colorCount: number;
-  /** One digit per state, in `STATES_MAP.pieceIds` order. */
+  /** The painting: one color digit per piece in the map's `pieceIds` order. */
   assignment: string;
   /** The UTC day it was submitted, as that midnight in milliseconds. */
   day: number;
@@ -44,51 +45,65 @@ export interface Backend {
   signIn(): Promise<void>;
   /** Sign out of this device. */
   signOut(): Promise<void>;
-  /** Whether an account has voted and whether it is an admin. */
-  status(account: Account): Promise<AccountStatus>;
-  /** Save an account's one, final answer. */
+  /** Whether an account has voted in a variant and whether it is an admin. */
+  status(account: Account, variant: Variant): Promise<AccountStatus>;
+  /**
+   * Save an account's one, final answer to a variant; refused, for admins
+   * too, while the variant is admin only.
+   */
   submit(
     account: Account,
+    variant: Variant,
     colorCount: number,
     assignment: string,
   ): Promise<void>;
-  /** Every answer; only people who have voted, and admins, may read them. */
-  answers(): Promise<StoredAnswer[]>;
   /**
-   * The account's own answer, kept with the account only for the answers
-   * given before sharing existed (`own/{uid}`); null for the rest.
+   * Every answer to a variant; only people who have voted in it, and admins,
+   * may read them.
+   */
+  answers(variant: Variant): Promise<StoredAnswer[]>;
+  /**
+   * The account's own states answer, kept with the account only for the
+   * answers given before sharing existed (`own/{uid}`); null for the rest.
    */
   ownAnswer(account: Account): Promise<StoredAnswer | null>;
 }
 
-/**
- * Appended to a Google id before hashing it into its voter key. The rules
- * hash the same text; changing it forgets who has voted.
- */
-export const VOTER_KEY_SUFFIX = ":regionally-voter";
-
-/**
- * The key marking an account as voted in `meta/voted`: SHA-256 of its
- * Google id and `VOTER_KEY_SUFFIX`, in upper-case hex, as the rules'
- * `toHexString` writes it. Anyone holding a list of Google ids can
- * recompute these, but they show only who voted, never which answer is
- * whose.
- */
-export async function voterKey(googleId: string): Promise<string> {
-  return sha256Hex(googleId + VOTER_KEY_SUFFIX);
+/** Throw if nobody may answer a variant yet, admins included. */
+export function requireAnswerable(variant: Variant): void {
+  if (variant.adminOnly) {
+    throw new Error(`the ${variant.id} map takes no answers yet`);
+  }
 }
 
 /**
- * Appended to a Google id before hashing it into its number of colors. The
- * rules hash the same text; changing it deals everyone again.
+ * The key marking an account as voted in a variant, such as in `meta/voted`
+ * for the states or `variants/counties/meta/voted` for the counties: SHA-256 of its Google id and the variant's `voterSuffix`,
+ * in upper-case hex, as the rules' `toHexString` writes it. Anyone holding a
+ * list of Google ids can recompute these, but they show only who voted,
+ * never which answer is whose, and a key in one variant can't be matched to
+ * the same account's key in another.
+ */
+export async function voterKey(
+  googleId: string,
+  variant: Variant,
+): Promise<string> {
+  return sha256Hex(googleId + variant.voterSuffix);
+}
+
+/**
+ * Appended to a Google id before hashing it into its number of colors, the
+ * same in every variant. The rules hash the same text; changing it deals
+ * everyone again.
  */
 export const COLOR_COUNT_SUFFIX = ":regionally-colors";
 
 /**
  * The number of colors an account is dealt, from `MIN_COLORS` to
  * `MAX_COLORS`: the first four hex digits of SHA-256 of its Google id and
- * `COLOR_COUNT_SUFFIX`, modulo the number of choices. Fixed per Google
- * account, so nobody can deal again; the rules check it the same way.
+ * `COLOR_COUNT_SUFFIX`, modulo the number of choices. Fixed per Google account and
+ * the same in every variant, so nobody can deal again; the rules check it
+ * the same way.
  */
 export async function colorCountFor(googleId: string): Promise<number> {
   const digest = await sha256Hex(googleId + COLOR_COUNT_SUFFIX);
@@ -115,9 +130,10 @@ export function dayStamp(millis: number): string {
 }
 
 /**
- * One answer as kept in `meta/answers`: `n:N:assignment:YYYYMMDD`. The rules
- * check the same layout. The number keeps two equal answers on the same day
- * apart, since the records are appended with `arrayUnion`.
+ * One answer as kept in `meta/answers` or a variant's shard:
+ * `n:N:assignment:YYYYMMDD`. The rules check the same layout. The number
+ * keeps two equal answers on the same day apart, since the records are
+ * appended with `arrayUnion`.
  */
 export function encodeRecord(answer: StoredAnswer): string {
   return [
@@ -128,7 +144,7 @@ export function encodeRecord(answer: StoredAnswer): string {
   ].join(":");
 }
 
-/** The answer in a `meta/answers` record, or null if it doesn't parse. */
+/** The answer in a stored record, or null if it doesn't parse. */
 export function decodeRecord(record: string): StoredAnswer | null {
   const match = /^(\d+):([2-7]):([0-6]+):(\d{4})(\d{2})(\d{2})$/.exec(record);
   if (!match) {
@@ -150,18 +166,24 @@ export function utcDay(millis: number): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
-/** Whether a stored painting is one the painter could have made. */
-export function paintingFits(assignment: string): boolean {
+/** Whether a stored painting is one the variant's painter could have made. */
+export function paintingFits(
+  variantId: VariantId,
+  assignment: string,
+): boolean {
+  const map = variantId === "states" ? STATES_MAP : COUNTIES_MAP;
   return (
-    /^[0-6]+$/.test(assignment) &&
-    assignment.length === STATES_MAP.pieceIds.length
+    /^[0-6]+$/.test(assignment) && assignment.length === map.pieceIds.length
   );
 }
 
-/** The answers among a document's `records` that parse and fit the map. */
-export function answersInRecords(records: readonly unknown[]): StoredAnswer[] {
+/** The answers among a records document's `records` that parse and fit the variant. */
+export function answersInRecords(
+  variantId: VariantId,
+  records: readonly unknown[],
+): StoredAnswer[] {
   return records.flatMap((record) => {
     const answer = typeof record === "string" ? decodeRecord(record) : null;
-    return answer && paintingFits(answer.assignment) ? [answer] : [];
+    return answer && paintingFits(variantId, answer.assignment) ? [answer] : [];
   });
 }

@@ -13,22 +13,71 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.admin == true;
     }
 
+    // The states keep their documents at the top level, as before there
+    // were other maps; each other map (`counties`) keeps its own under
+    // `variants/{its id}`, its records split over shards.
+    function sharded(v) {
+      return v in ['counties'];
+    }
+    // The maps only admins may read and nobody may answer yet, as
+    // `adminOnly` in `web/src/lib/variants.ts`; keep the two lists the same.
+    function adminOnly(v) {
+      return v in ['counties'];
+    }
+    // Map `v` exists here and the caller may read it.
+    function openMap(v) {
+      return sharded(v) && (!adminOnly(v) || isAdmin());
+    }
+    // Map `v` exists here and takes answers: an admin only one takes none,
+    // from admins either.
+    function answerable(v) {
+      return sharded(v) && !adminOnly(v);
+    }
     function meta(id) {
       return /databases/$(database)/documents/meta/$(id);
     }
-
-    // The signed-in account's key in `meta/voted`: SHA-256 of its Google id
-    // and a fixed suffix, as `voterKey` in `web/src/lib/backend.ts` computes
-    // it. The Google id, not the uid, so deleting the Firebase account and
-    // signing in again doesn't give a second vote.
-    function myKey() {
-      let googleId = request.auth.token.firebase.identities['google.com'][0];
-      return hashing.sha256(googleId + ':regionally-voter').toHexString();
+    function variantMeta(v, id) {
+      return v == 'states'
+        ? meta(id)
+        : /databases/$(database)/documents/variants/$(v)/meta/$(id);
     }
 
-    // The number of colors the caller was dealt, as `colorCountFor` in
-    // `web/src/lib/backend.ts` works it out: the first four hex digits of
-    // SHA-256 of their Google id and a fixed suffix, modulo 6, plus 2.
+    // How many answers one shard holds, as `SHARD_SIZES` in
+    // `web/src/lib/firestore-backend.ts`: as many as fit well under
+    // Firestore's 1 MiB a document.
+    function shardSize(v) {
+      return {'counties': 250}[v];
+    }
+    // The shard holding answer `n`, from 0.
+    function shardOf(v, n) {
+      return int((n - 1) / shardSize(v));
+    }
+    // Where answer `n`'s record goes: the states' one document, or its shard.
+    function recordsPath(v, n) {
+      return v == 'states'
+        ? meta('answers')
+        : /databases/$(database)/documents/variants/$(v)/shards/$(string(shardOf(v, n)));
+    }
+    // How many records come before answer `n` in its document.
+    function heldBefore(v, n) {
+      return v == 'states' ? n - 1 : (n - 1) % shardSize(v);
+    }
+
+    // The signed-in account's voter key in map `v`: SHA-256 of its Google id
+    // and the map's suffix, as `voterKey` in `web/src/lib/backend.ts`
+    // computes it. The Google id, not the uid, so deleting the Firebase
+    // account and signing in again doesn't give a second vote; a suffix per
+    // map, so one account's keys in two maps can't be matched.
+    function myKey(v) {
+      let googleId = request.auth.token.firebase.identities['google.com'][0];
+      let suffix = v == 'states' ? ':regionally-voter' : ':regionally-voter:' + v;
+      return hashing.sha256(googleId + suffix).toHexString();
+    }
+
+    // The number of colors the caller was dealt, the same in every map, as
+    // `colorCountFor` in `web/src/lib/backend.ts` works it out: the first
+    // four hex digits of SHA-256 of their Google id and a fixed suffix,
+    // modulo 6, plus 2.
     function hexDigit(digit) {
       return {'0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7,
         '8': 8, '9': 9, 'A': 10, 'B': 11, 'C': 12, 'D': 13, 'E': 14, 'F': 15}[digit];
@@ -41,30 +90,20 @@ service cloud.firestore {
       return 2 + value % 6;
     }
 
-    // The voter keys, the answer count and the answer records, before and
-    // after this write. None of the meta docs exist until the first vote.
-    function votersBefore() {
-      return exists(meta('voted')) ? get(meta('voted')).data.voters : {};
+    // A field of a document before and after this write, or `empty` while
+    // the document doesn't exist: none exist until the first vote that
+    // needs them.
+    function fieldBefore(path, field, empty) {
+      return exists(path) ? get(path).data[field] : empty;
     }
-    function votersAfter() {
-      return existsAfter(meta('voted')) ? getAfter(meta('voted')).data.voters : {};
-    }
-    function countBefore() {
-      return exists(meta('count')) ? get(meta('count')).data.count : 0;
-    }
-    function countAfter() {
-      return existsAfter(meta('count')) ? getAfter(meta('count')).data.count : 0;
-    }
-    function recordsBefore() {
-      return exists(meta('answers')) ? get(meta('answers')).data.records : [];
-    }
-    function recordsAfter() {
-      return existsAfter(meta('answers')) ? getAfter(meta('answers')).data.records : [];
+    function fieldAfter(path, field, empty) {
+      return existsAfter(path) ? getAfter(path).data[field] : empty;
     }
 
-    // Reads `meta/voted` inside the rules only; no client may read it.
-    function hasVoted() {
-      return request.auth != null && myKey() in votersBefore();
+    // Reads the voter keys inside the rules only; no client may read them.
+    function hasVoted(v) {
+      return request.auth != null
+        && myKey(v) in fieldBefore(variantMeta(v, 'voted'), 'voters', {});
     }
 
     // A UTC day as `YYYYMMDD`.
@@ -96,55 +135,75 @@ service cloud.firestore {
         && (count < 7 || digits.matches('.*6.*'));
     }
 
+    // A painting for `count` colors in map `v`: one color digit per piece in
+    // sorted-FIPS order, each below `count` (the counties' 3,142 checked by
+    // size, since a regex repeat stops at 1,000), every color used.
+    function validPainting(v, painting, count) {
+      return (v == 'states'
+          ? painting.matches('[0-' + string(count - 1) + ']{50}')
+          : painting.size() == 3142
+            && painting.matches('[0-' + string(count - 1) + ']*'))
+        && usesEveryColor(painting, count);
+    }
+
     // One answer record, as `encodeRecord` in `web/src/lib/backend.ts`
-    // writes it: `n:N:assignment:YYYYMMDD`, the answer's number, its number
-    // of colors (the caller's dealt number), one color digit per state (each
-    // below N, and each of them used) and its day. Nothing about who gave it.
-    function validRecord(record, n) {
+    // writes it: `n:N:painting:YYYYMMDD`, the answer's number, its number of
+    // colors (the caller's dealt number), its painting and its day. Nothing
+    // about who gave it.
+    function validRecord(v, record, n) {
       let parts = record.split(':');
       return parts.size() == 4
         && parts[0] == string(n)
         && parts[1] == string(dealtColors())
-        && parts[2].matches('[0-' + string(int(parts[1]) - 1) + ']{50}')
-        && usesEveryColor(parts[2], int(parts[1]))
+        && validPainting(v, parts[2], int(parts[1]))
         && validDay(parts[3]);
     }
 
-    // This write is part of a vote: the count goes up by exactly one, the
-    // records gain exactly that answer at the end and keep the rest as they
-    // were, and only the caller's key, absent before, is added to the voters.
-    // Every write in a vote checks all of it, so none can be made alone.
-    function isVote() {
-      let n = countAfter();
-      let before = recordsBefore();
-      let after = recordsAfter();
-      let added = votersAfter().diff(votersBefore());
+    // This write is part of a vote in map `v`: the count goes up by exactly
+    // one, the document answer n goes in gains exactly that answer at the end
+    // and keeps the rest as they were (a new shard starts out empty), and
+    // only the caller's key, absent before, is added to the voters. Every
+    // write in a vote checks all of it, so none can be made alone.
+    // Each document and key is worked out once: the rules stop at 1,000
+    // expressions a request.
+    function isVote(v) {
+      let key = myKey(v);
+      let countPath = variantMeta(v, 'count');
+      let votedPath = variantMeta(v, 'voted');
+      let n = fieldAfter(countPath, 'count', 0);
+      let recordsDoc = recordsPath(v, n);
+      let held = heldBefore(v, n);
+      let before = fieldBefore(recordsDoc, 'records', []);
+      let after = fieldAfter(recordsDoc, 'records', []);
+      let votersBefore = fieldBefore(votedPath, 'voters', {});
+      let votersAfter = fieldAfter(votedPath, 'voters', {});
+      let added = votersAfter.diff(votersBefore);
       return signedIn()
-        && n == countBefore() + 1
-        && before.size() == n - 1
-        && after.size() == n
+        && n == fieldBefore(countPath, 'count', 0) + 1
+        && before.size() == held
+        && after.size() == held + 1
         // An empty slice is an error in the rules, so the first is apart.
-        && (n == 1 || after[0:n - 1] == before)
-        && validRecord(after[n - 1], n)
-        && !(myKey() in votersBefore())
-        && added.addedKeys() == [myKey()].toSet()
+        && (held == 0 || after[0:held] == before)
+        && validRecord(v, after[held], n)
+        && !(key in votersBefore)
+        && added.addedKeys() == [key].toSet()
         && added.removedKeys().size() == 0
         && added.changedKeys().size() == 0
-        && votersAfter()[myKey()] == true;
+        && votersAfter[key] == true;
     }
 
     match /meta/count {
       // The number of answers, to number the next one.
       allow get: if signedIn() || isAdmin();
-      allow create, update: if isVote()
+      allow create, update: if isVote('states')
         && request.resource.data.keys().hasOnly(['count']);
     }
 
     match /meta/answers {
       // Every answer, in one document so the results cost one read. Seeing
       // them first would sway a person's own, so only voters and admins may.
-      allow get: if hasVoted() || isAdmin();
-      allow create, update: if isVote()
+      allow get: if hasVoted('states') || isAdmin();
+      allow create, update: if isVote('states')
         && request.resource.data.keys().hasOnly(['records']);
     }
 
@@ -152,7 +211,7 @@ service cloud.firestore {
       // Which keys have voted. Nobody reads it, admins included: Firestore
       // keeps a map's keys in an order that could pair keys with answers.
       allow get: if false;
-      allow create, update: if isVote()
+      allow create, update: if isVote('states')
         && request.resource.data.keys().hasOnly(['voters']);
     }
 
@@ -160,14 +219,43 @@ service cloud.firestore {
     // is in `meta/voted`, which is how a person learns they've voted
     // without anyone reading the voter map.
     match /voters/{key} {
-      allow get: if signedIn() && key == myKey() && hasVoted();
+      allow get: if signedIn() && key == myKey('states') && hasVoted('states');
     }
 
-    // The answers given before sharing existed, each tied back to its
-    // account by `web/scripts/restore-own-answers.ts` so its owner can share
-    // it: `{ record }`. Only that account reads it; no client writes.
+    // The states answers given before sharing existed, each tied back to
+    // its account by `web/scripts/restore-own-answers.ts` so its owner can
+    // share it: `{ record }`. Only that account reads it; no client writes.
     match /own/{uid} {
       allow get: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // The other maps: the same three documents and voter check, each map
+    // apart, with the records over numbered shards instead of one document.
+    // A map that is admin only is closed to everyone else, every document,
+    // and takes no votes.
+    match /variants/{v}/meta/count {
+      allow get: if openMap(v) && (signedIn() || isAdmin());
+      allow create, update: if answerable(v) && isVote(v)
+        && request.resource.data.keys().hasOnly(['count']);
+    }
+
+    match /variants/{v}/meta/voted {
+      allow get: if false;
+      allow create, update: if answerable(v) && isVote(v)
+        && request.resource.data.keys().hasOnly(['voters']);
+    }
+
+    // A shard fills in order and is never written again once full; only
+    // the one the new answer belongs in may be written.
+    match /variants/{v}/shards/{shard} {
+      allow get: if openMap(v) && (hasVoted(v) || isAdmin());
+      allow create, update: if answerable(v) && isVote(v)
+        && shard == string(shardOf(v, fieldAfter(variantMeta(v, 'count'), 'count', 0)))
+        && request.resource.data.keys().hasOnly(['records']);
+    }
+
+    match /variants/{v}/voters/{key} {
+      allow get: if openMap(v) && signedIn() && key == myKey(v) && hasVoted(v);
     }
   }
 }

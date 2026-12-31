@@ -26,13 +26,13 @@
     viewport: Viewport;
     /** How much is painted in each color. */
     counts: readonly number[];
-    /** The color painted with. */
-    active: number;
+    /** The color painted with, null while none is. */
+    active: number | null;
     /** Whether to blink the colors not used yet. */
     flashing: boolean;
     /** Called with the color picked. */
     onpick: (color: number) => void;
-    /** The state to name, and its color. */
+    /** The state or county to name, and its color. */
     named?: { name: string; color: number } | null;
     /** Whether the name goes above the tools on a phone on its side, off the map. */
     nameInRail?: boolean;
