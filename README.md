@@ -4,7 +4,7 @@ Paint the 50 states into regions the way you see them, and see where people agre
 
 Sign in with Google and you're dealt a number of colors, 2 to 7, fixed by your Google account so it can't be dealt
 again. Paint every state and submit, once: each Google account gets one answer, and it's final. Then you see the
-results, and every later visit goes straight to them: for each number of groups up to the most colors any answer used,
+results, and every later visit goes straight to them: for each number of regions up to the most colors any answer used,
 the ways to divide the states that sit closest to all the answers, best first. Pick one to see it on the big map.
 Results are only shown to people who have answered, so they can't sway an answer.
 

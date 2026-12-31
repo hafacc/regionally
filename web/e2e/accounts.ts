@@ -15,6 +15,11 @@ export function googleIdDealt(count: number): string {
     .trim();
 }
 
+/** Open the admin page, from the page an admin lands on. */
+export async function openAdmin(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Admin", exact: true }).click();
+}
+
 /** Save the states' two-camp answers, thirty other people's. */
 export async function seedStates(page: Page): Promise<void> {
   const answers = execFileSync("bun", [

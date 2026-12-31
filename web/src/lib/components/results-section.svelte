@@ -56,5 +56,5 @@
 {#if failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
 {:else if atlas && answers !== null}
-  <ResultsView {atlas} {answers} {onready} />
+  <ResultsView drawing={{ kind: "states", atlas }} {answers} {onready} />
 {/if}

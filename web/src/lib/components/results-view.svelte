@@ -1,9 +1,16 @@
+<script lang="ts" module>
+  import type { Atlas } from "../atlas";
+
+  /** What the results' maps are drawn from. */
+  export type ResultsDrawing = { kind: "states"; atlas: Atlas };
+</script>
+
 <script lang="ts">
   import { compute } from "../analysis/client";
   import type { ComputedResult } from "../analysis/engine";
   import type { Progress } from "../analysis/progress";
   import type { Method } from "../analysis/run";
-  import { type Atlas, shapesFor } from "../atlas";
+  import { shapesFor } from "../atlas";
   import type { StoredAnswer } from "../backend";
   import {
     MAX_COLORS,
@@ -14,28 +21,31 @@
     weightLabel,
   } from "../maps";
   import { groupFill } from "../palette";
+  import Button from "./button.svelte";
   import Card from "./card.svelte";
-  import GroupMap from "./group-map.svelte";
+  import MapImage from "./map-image.svelte";
   import ProgressBar from "./progress-bar.svelte";
   import Segmented from "./segmented.svelte";
 
   let {
-    atlas,
+    drawing,
     answers,
     admin = false,
     onready,
   }: {
-    /** Projected shapes. */
-    atlas: Atlas;
+    /** What the maps are drawn from. */
+    drawing: ResultsDrawing;
     /** Every answer. */
     answers: readonly StoredAnswer[];
-    /** Whether to offer the fast method and the group-size choice. */
+    /** Whether to offer the options. */
     admin?: boolean;
     /** Called once its first content is drawn, or has failed to load. */
     onready?: () => void;
   } = $props();
 
-  const map = STATES_MAP;
+  const pieceNames = $derived(
+    shapesFor(STATES_MAP, drawing.atlas).map(({ name }) => name),
+  );
   // Only numbers of regions someone has painted: past the most colors any
   // answer used, a result would be the method's guess, not anyone's view.
   const mostColors = $derived(
@@ -78,12 +88,12 @@
   // has built between requests; only the latest request's answer is shown.
   $effect(() => {
     const request = {
-      mapId: map.id,
+      mapId: drawing.kind,
       answers: answers.map(({ id, assignment }) => ({ id, assignment })),
       weightKind,
       groupCount,
       method,
-      groupTies: admin && nearIdentical === "grouped",
+      groupTies: nearIdentical === "grouped",
     };
     let live = true;
     working = true;
@@ -112,7 +122,8 @@
       })
       .finally(() => {
         if (live) working = false;
-        onready?.();
+        // With a map to show, it's ready once that is drawn.
+        if (!shown) onready?.();
       });
     return () => {
       live = false;
@@ -121,15 +132,13 @@
 
   const ways = $derived(result?.ways ?? []);
   const shown = $derived(ways[selected]);
-  const grouped = $derived(
-    admin && nearIdentical === "grouped" ? result?.ties : undefined,
-  );
+  const grouped = $derived(admin ? result?.ties : undefined);
   // The splits offered to pick from: each group's best, or every one.
   const listed = $derived(
     grouped ??
       ways.map((_, index) => ({
         leader: index,
-        ties: [] as number[],
+        ties: [],
         options: undefined,
       })),
   );
@@ -142,20 +151,27 @@
   const shownMembers = $derived(
     shownGroup ? [shownGroup.leader, ...shownGroup.ties] : [],
   );
-  const shownName = $derived(
-    selected === 0
-      ? `Best split into ${resultGroupCount} regions`
-      : `Option ${selected + 1} for ${resultGroupCount} regions`,
+  // The shown split goes by its place in the list, as does its group.
+  const shownNumber = $derived(
+    1 +
+      (shownGroup && grouped
+        ? grouped.indexOf(shownGroup)
+        : listed.findIndex(({ leader }) => leader === selected)),
   );
-  const contestedNames = $derived(
-    shownGroup
-      ? new Intl.ListFormat("en-US").format(
-          shapesFor(map, atlas)
-            .filter((_, piece) => shownGroup.options[piece].length > 1)
-            .map(({ name }) => name),
-        )
-      : "",
-  );
+  const shownName = $derived.by(() => {
+    const version = shownMembers.indexOf(selected);
+    const split =
+      shownNumber === 1
+        ? `Best split into ${resultGroupCount} regions`
+        : `Option ${shownNumber} for ${resultGroupCount} regions`;
+    return version > 0 ? `${split}, version ${version + 1}` : split;
+  });
+  const contestedNames = $derived.by(() => {
+    if (!shownGroup) return "";
+    return new Intl.ListFormat("en-US").format(
+      pieceNames.filter((_, piece) => shownGroup.options[piece].length > 1),
+    );
+  });
 
   function choose(index: number): void {
     selected = index;
@@ -185,7 +201,7 @@
       bind:value={nearIdentical}
     />
     <Segmented
-      label="Group size by"
+      label="Region size by"
       choices={WEIGHT_KIND_IDS.map(
         (kind) => [kind, weightLabel(kind)] as const,
       )}
@@ -226,19 +242,24 @@
               {shownName}
             </h2>
             <p class="text-sm text-muted" data-testid="answer-count">
-              From {result.answerCount.toLocaleString()}
+              From {result.answerCount.toLocaleString("en-US")}
               {result.answerCount === 1 ? "answer" : "answers"}
             </p>
           </div>
-          <div class="w-full max-w-[calc((100dvh-14rem)*1.6)] self-center">
-            <GroupMap
-              {map}
-              {atlas}
-              labels={shown.labels}
-              options={shownGroup?.leader === selected
-                ? shownGroup.options
-                : undefined}
+          <div
+            class="w-full max-w-[max(55%,calc((100dvh-14rem)*1.7))] self-center short:max-w-[max(60%,calc((100dvh-3rem)*1.7))]"
+          >
+            <MapImage
+              picture={{
+                ...drawing,
+                labels: shown.labels,
+                options:
+                  shownGroup?.leader === selected
+                    ? shownGroup.options
+                    : undefined,
+              }}
               label={shownName}
+              onshown={onready}
             />
           </div>
           {#if shownGroup && shownMembers.length > 1}
@@ -249,11 +270,15 @@
               <p>
                 {shownGroup.leader === selected
                   ? `Striped: ${contestedNames} could go either way.`
-                  : `A near-identical split of option ${shownGroup.leader + 1}.`}
+                  : `Nearly identical to ${
+                      shownNumber === 1
+                        ? "the best split"
+                        : `option ${shownNumber}`
+                    }.`}
               </p>
-              <button
-                type="button"
-                class="h-8 rounded-full bg-surface-muted px-3 text-sm font-semibold text-text hover:bg-surface-hover"
+              <Button
+                variant="quiet"
+                size="small"
                 onclick={() =>
                   (selected =
                     shownMembers[
@@ -261,7 +286,7 @@
                     ])}
               >
                 Next of {shownMembers.length}
-              </button>
+              </Button>
             </div>
           {/if}
           <div class="flex flex-wrap gap-3 text-xs text-muted">
@@ -295,33 +320,41 @@
           class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3"
           data-testid="ways"
         >
-          {#each listed as group (group.leader)}
+          {#each listed as group, place (group.leader)}
             {@const index = group.leader}
-            {@const active =
-              selected === index || group.ties.includes(selected)}
+            {@const active = shownNumber === place + 1}
             <li>
               <button
                 type="button"
-                class="flex w-full flex-col gap-1.5 rounded-xl p-2 text-left {active
-                  ? "bg-accent-soft ring-2 ring-accent"
-                  : "bg-surface-muted hover:bg-surface-hover"}"
+                class="flex w-full flex-col gap-1.5 rounded-xl p-2 text-left ring-inset {active
+                  ? "ring-3 ring-accent"
+                  : "ring-1 ring-border hover:ring-2 hover:ring-faint"}"
                 aria-pressed={active}
                 onclick={() => choose(index)}
               >
                 <span class="flex justify-between text-sm font-bold">
-                  {index + 1}
+                  <span
+                    class="min-w-6 rounded-full px-1.5 text-center {active
+                      ? "bg-accent text-on-accent"
+                      : ""}"
+                  >
+                    {place + 1}
+                  </span>
                   {#if group.ties.length > 0}
                     <span class="font-normal text-muted">
                       +{group.ties.length}
                     </span>
                   {/if}
                 </span>
-                <GroupMap
-                  {map}
-                  {atlas}
-                  labels={result.ways[index].labels}
-                  options={group.options}
-                  label="Option {index + 1} for {resultGroupCount} regions"
+                <MapImage
+                  picture={{
+                    ...drawing,
+                    labels: ways[index].labels,
+                    options: group.options,
+                  }}
+                  label="Option {place + 1} for {resultGroupCount} regions"
+                  size="small"
+                  tappable={false}
                 />
               </button>
             </li>
