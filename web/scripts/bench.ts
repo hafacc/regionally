@@ -1,22 +1,26 @@
 /**
- * Time the analysis on the states map against the number of answers:
- * folding answers into the pair summary, positions, and both methods'
- * search over every weighting and every k, all at once (the page works out
- * one at a time). Times are CPU time of this process, so
- * a busy machine doesn't inflate them.
+ * Time the analysis against the number of answers. Times are CPU time of
+ * this process, so a busy machine doesn't inflate them.
+ *
+ * On the states: folding answers into the pair summary, positions, and both
+ * methods' search over every weighting and every k, all at once (the page
+ * works out one at a time). On the counties: the time to the
+ * first result the page shows, as the worker works it out (decoding every
+ * answer, the positions, then the exact method for 4 regions by land area,
+ * the fast method's search first), once with any move tried and once with
+ * moves kept nearby, each on a fresh engine.
  *
  * Answers are synthetic: each paints 2 to 7 regions as the Voronoi cells of
- * random states' centers, so they disagree the way real answers might. Run with
- * `bun bench [counts...]` from `web/`, e.g. `bun bench 64 256 1024`.
+ * random states' or counties' centers, so they disagree the way real answers
+ * might. Run from `web/` with `bun bench [counties] [counts...]`, e.g.
+ * `bun bench 64 256 1024` or `bun bench counties 100 1000`.
  */
 
 import type { Topology } from "topojson-specification";
-import atlasTopology from "us-atlas/states-albers-10m.json";
-import {
-  type Random,
-  randomInt,
-  seededRandom,
-} from "../src/lib/analysis/random";
+import countyTopology from "us-atlas/counties-albers-10m.json";
+import { analysisMap, Engine } from "../src/lib/analysis/engine";
+import { seededRandom } from "../src/lib/analysis/random";
+import { countyPlaces } from "../src/lib/analysis/rasterize";
 import { Weighting } from "../src/lib/analysis/run";
 import { EXACT_SAMPLE_SIZE } from "../src/lib/analysis/sample";
 import {
@@ -25,7 +29,6 @@ import {
   type PairSummary,
   shares,
 } from "../src/lib/analysis/summary";
-import { buildAtlas, shapesFor } from "../src/lib/atlas";
 import {
   MAX_COLORS,
   MIN_COLORS,
@@ -34,37 +37,55 @@ import {
   WEIGHT_KIND_IDS,
   type WeightKind,
 } from "../src/lib/maps";
+import { syntheticAnswers, voronoiAnswer } from "./synthetic";
 
 const map = STATES_MAP;
-const centers = shapesFor(
-  map,
-  buildAtlas(atlasTopology as unknown as Topology),
-).map((shape) => shape.centroid);
-
-function voronoiAnswer(random: Random): Int8Array {
-  const colors = MIN_COLORS + randomInt(random, MAX_COLORS - MIN_COLORS + 1);
-  const seeds = Array.from(
-    { length: colors },
-    () => centers[randomInt(random, centers.length)],
-  );
-  return Int8Array.from(centers, ([x, y]) => {
-    let best = 0;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    seeds.forEach(([seedX, seedY], color) => {
-      const distance = (x - seedX) ** 2 + (y - seedY) ** 2;
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = color;
-      }
-    });
-    return best;
-  });
-}
 
 /** CPU milliseconds used by this process so far. */
 const cpu = () => process.cpuUsage().user / 1000;
-
 const seconds = (millis: number) => (millis / 1000).toFixed(1);
+
+const [first, ...rest] = process.argv.slice(2);
+if (first === "counties") {
+  const places = countyPlaces(countyTopology as unknown as Topology);
+  const analyzed = await analysisMap(first, async () => places);
+  for (const count of rest.length > 0 ? rest.map(Number) : [100, 1000]) {
+    const answers = syntheticAnswers("counties", count);
+    for (const nearbyMoves of [false, true]) {
+      const stages: string[] = [];
+      const started = cpu();
+      let last = started;
+      let lastStage = "decode";
+      new Engine().compute(
+        analyzed,
+        {
+          mapId: first,
+          answers,
+          weightKind: "area",
+          groupCount: 4,
+          method: "exact",
+          nearbyMoves,
+        },
+        ({ doing }) => {
+          if (doing === lastStage) return;
+          const now = cpu();
+          stages.push(`${lastStage} ${seconds(now - last)}s`);
+          last = now;
+          lastStage = doing;
+        },
+      );
+      stages.push(`${lastStage} ${seconds(cpu() - last)}s`);
+      console.log(
+        [
+          `${first} answers ${count}, moves ${nearbyMoves ? "nearby" : "anywhere"}`,
+          ...stages,
+          `first result ${seconds(cpu() - started)}s`,
+        ].join(" | "),
+      );
+    }
+  }
+  process.exit(0);
+}
 
 const counts = process.argv.slice(2).map(Number);
 const weights = Object.fromEntries(
@@ -106,7 +127,7 @@ for (const count of counts.length > 0 ? counts : [64, 256, 1024]) {
           mapId: map.id,
           weightKind,
           weights: weights[weightKind],
-          summary: summaries[weightKind],
+          fast: { kind: "summary", summary: summaries[weightKind] },
           sample,
         }),
     );

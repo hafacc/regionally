@@ -7,9 +7,9 @@ import { buildAtlas, shapesFor } from "../src/lib/atlas";
 import { colorCountFor, decodeRecord, encodeRecord } from "../src/lib/backend";
 import {
   ALL_COUNTY_IDS,
+  COUNTIES_MAP,
   decodeAssignment,
   encodeAssignment,
-  MAPS,
   MAX_COLORS,
   MIN_COLORS,
   pieceWeights,
@@ -61,11 +61,10 @@ describe("maps", () => {
     );
     const [, size] = rules.match(/\]\{(\d+)\}'\)/) ?? [];
     expect(Number(size)).toBe(STATES_MAP.pieceIds.length);
-    expect(MAPS).toEqual([STATES_MAP]);
   });
 
   it("has a positive land area and population for every piece", () => {
-    for (const map of MAPS) {
+    for (const map of [STATES_MAP, COUNTIES_MAP]) {
       for (const kind of ["area", "population"] as const) {
         expect(
           pieceWeights(map.pieceIds, kind).every((weight) => weight > 0),

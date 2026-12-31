@@ -167,13 +167,16 @@ export class SummaryScorer implements Scorer {
     return before - sourceAfter - targetAfter;
   }
 
-  /** The move of `piece` that lowers the loss most, below `threshold` bits. */
-  bestMove(piece: number, threshold: number): number {
+  /**
+   * The move of `piece` that lowers the loss most, to any group or only to
+   * those `allowed` marks, below `threshold` bits.
+   */
+  bestMove(piece: number, threshold: number, allowed?: Uint8Array): number {
     const source = this.labels[piece];
     let bestTarget = -1;
     let bestDelta = threshold;
     for (let target = 0; target < this.groupCount; target++) {
-      if (target === source) continue;
+      if (target === source || (allowed && !allowed[target])) continue;
       const delta = this.moveDelta(piece, target);
       if (delta < bestDelta) {
         bestDelta = delta;

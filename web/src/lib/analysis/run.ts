@@ -1,17 +1,21 @@
 import type { WeightKind } from "../maps";
+import { type AnswerIndex, deduplicated, indexAnswers } from "./answer-index";
 import { SummaryScorer } from "./cheap";
+import { columnWeights, FactorScorer, factorProduct } from "./factor";
 import { type Positions, spectralPositions } from "./positions";
 import { seededRandom } from "./random";
 import { hash53 } from "./sample";
 import {
   ExactScorer,
   type PreparedProblem,
-  type ProblemAnswer,
-  prepareProblem,
+  prepareIndexed,
+  type Scorer,
 } from "./scorer";
 import {
   alignTo,
   defaultSearchSettings,
+  type Neighbors,
+  nearestNeighbors,
   type SearchSettings,
   searchWays,
   type Way,
@@ -52,30 +56,8 @@ function exactSettings(settings: SearchSettings): SearchSettings {
 const EXACT_SEEDS = 8;
 
 /** A seed for one part of a run, the same every time for the same part. */
-export function partSeed(...parts: (string | number)[]): number {
+function partSeed(...parts: (string | number)[]): number {
   return hash53(parts.join("/")) % 4294967296;
-}
-
-/**
- * Answers counted once each, with how many copies of each there were, or
- * with `counts`, what they count as together.
- */
-function deduplicated(
-  sample: readonly Int8Array[],
-  counts?: readonly number[],
-): ProblemAnswer[] {
-  const byKey = new Map<string, ProblemAnswer>();
-  for (const [index, labels] of sample.entries()) {
-    const count = counts?.[index] ?? 1;
-    const key = labels.join("");
-    const existing = byKey.get(key);
-    if (existing) {
-      existing.multiplicity += count;
-    } else {
-      byKey.set(key, { labels, multiplicity: count });
-    }
-  }
-  return [...byKey.values()];
 }
 
 /**
@@ -96,16 +78,14 @@ function finish(ways: readonly Way[], groupCount: number): MethodResult {
   };
 }
 
-/** Positions for one weighting, from its summary. */
-export function positionsFor(
-  summary: PairSummary,
-  weights: Float64Array,
-): { matrix: Float64Array; pieceShares: Float64Array; positions: Positions } {
-  const matrix = meanMatrix(summary);
-  const pieceShares = shares(weights);
-  const positions = spectralPositions(matrix, pieceShares, POSITION_DIMENSIONS);
-  return { matrix, pieceShares, positions };
-}
+/**
+ * What the fast method reads: the dense pair summary of every answer (the
+ * states), or the sample's answers in factor form (maps with thousands of
+ * pieces, whose dense summary would not fit).
+ */
+export type FastSource =
+  | { kind: "summary"; summary: PairSummary }
+  | { kind: "factor" };
 
 /** What a `Weighting` is built from. */
 export interface WeightingInput {
@@ -115,20 +95,38 @@ export interface WeightingInput {
   weightKind: WeightKind;
   /** Weight per piece. */
   weights: Float64Array;
-  /** The pair summary of every answer. */
-  summary: PairSummary;
+  /** What the fast method reads. */
+  fast: FastSource;
   /** The exact method's answers: the hashed sample, lowest hash first. */
   sample: readonly Int8Array[];
   /** How many answers each of the sample counts as; one each by default. */
   sampleCounts?: readonly number[];
+  /** The sample deduplicated and indexed, when already built. */
+  index?: AnswerIndex;
   /** Search effort; defaults to `defaultSearchSettings`. */
   settings?: Partial<SearchSettings>;
   /** Which loss both methods use; `information` by default. */
   lossKind?: LossKind;
+  /** Subspace iterations for the positions; 20 by default. */
+  positionIterations?: number;
+  /**
+   * Most sampled answers the positions read, in factor form; all by default.
+   * The positions only seed and steer the search, so a random part of the
+   * sample places pieces nearly as well, for a fraction of the time.
+   */
+  positionAnswers?: number;
+  /**
+   * Nearest pieces in position each polish moves pieces among when asked to
+   * keep moves nearby (see `descend`); none by default, so every piece may
+   * always move to every group.
+   */
+  neighborCount?: number;
+  /** Pieces sharing a border on the map, also neighbors in each polish. */
+  adjacent?: readonly (readonly number[])[];
 }
 
 /**
- * One weighting of one map, ready to search: its summary's mean matrix and
+ * One weighting of one map, ready to search: the fast method's summary and
  * positions, and the hashed sample. The exact method's indexed answers are
  * worked out the first time they are needed.
  */
@@ -145,17 +143,20 @@ export class Weighting {
   readonly sampleCounts: readonly number[] | undefined;
   /** Which loss both methods use. */
   readonly lossKind: LossKind;
-  /** The summary's mean matrix. */
-  readonly matrix: Float64Array;
   /** Each piece's share of the map's weight. */
   readonly pieceShares: Float64Array;
   /** Spectral positions from the summary. */
   readonly positions: Positions;
   /** Search effort. */
   readonly settings: SearchSettings;
+  private readonly fastScorer: (groupCount: number) => Scorer;
+  private readonly neighborCount: number;
+  private readonly adjacent: readonly (readonly number[])[] | undefined;
+  private neighbors: Neighbors | null = null;
+  private index: AnswerIndex | null;
   private prepared: PreparedProblem | null = null;
 
-  /** Build the matrix and positions from a weighting's summary. */
+  /** Build the fast method's summary and the positions for one weighting. */
   constructor(input: WeightingInput) {
     this.mapId = input.mapId;
     this.weightKind = input.weightKind;
@@ -163,11 +164,49 @@ export class Weighting {
     this.sample = input.sample;
     this.sampleCounts = input.sampleCounts;
     this.lossKind = input.lossKind ?? "information";
-    const built = positionsFor(input.summary, input.weights);
-    this.matrix = built.matrix;
-    this.pieceShares = built.pieceShares;
-    this.positions = built.positions;
     this.settings = { ...defaultSearchSettings(), ...input.settings };
+    this.neighborCount = input.neighborCount ?? 0;
+    this.adjacent = input.adjacent;
+    this.index = input.index ?? null;
+    this.pieceShares = shares(input.weights);
+    const iterations = input.positionIterations ?? 20;
+    if (input.fast.kind === "summary") {
+      const matrix = meanMatrix(input.fast.summary);
+      this.positions = spectralPositions(
+        matrix,
+        this.pieceShares,
+        POSITION_DIMENSIONS,
+        iterations,
+      );
+      this.fastScorer = (groupCount) =>
+        new SummaryScorer(matrix, this.pieceShares, groupCount);
+    } else {
+      const index = this.answerIndex();
+      const weights = columnWeights(index, this.pieceShares, this.lossKind);
+      this.positions = spectralPositions(
+        factorProduct(index, weights, input.positionAnswers),
+        this.pieceShares,
+        POSITION_DIMENSIONS,
+        iterations,
+      );
+      this.fastScorer = (groupCount) =>
+        new FactorScorer(index, weights, this.pieceShares, groupCount);
+    }
+  }
+
+  /**
+   * The pieces each polish may move pieces among when `nearby`, worked out
+   * the first time; undefined, so any move is tried, otherwise or when the
+   * map has no neighbor count.
+   */
+  private neighborsFor(nearby: boolean): Neighbors | undefined {
+    if (!nearby || this.neighborCount === 0) return undefined;
+    this.neighbors ??= nearestNeighbors(
+      this.positions,
+      this.neighborCount,
+      this.adjacent,
+    );
+    return this.neighbors;
   }
 
   /** The seed for one method and k; the default loss keeps its old seeds. */
@@ -194,31 +233,43 @@ export class Weighting {
     return EXACT_SEEDS + restarts + jumps;
   }
 
+  /** The sample, deduplicated and indexed by piece. */
+  answerIndex(): AnswerIndex {
+    this.index ??= indexAnswers(
+      deduplicated(this.sample, this.sampleCounts),
+      this.weights.length,
+    );
+    return this.index;
+  }
+
   /** The sample indexed for the exact scorer. */
   problem(): PreparedProblem {
-    this.prepared ??= prepareProblem(
-      {
-        weights: this.weights,
-        answers: deduplicated(this.sample, this.sampleCounts),
-      },
+    this.prepared ??= prepareIndexed(
+      this.answerIndex(),
+      this.weights,
       this.lossKind,
     );
     return this.prepared;
   }
 
   /**
-   * The cheap method's ways into `groupCount` groups. `onTried` is called
-   * after each start and jump.
+   * The cheap method's ways into `groupCount` groups; with `nearby`, each
+   * polish moves a piece only into a group one of its neighbors is in.
+   * `onTried` is called after each start and jump.
    */
-  cheap(groupCount: number, onTried?: () => void): MethodResult {
-    const scorer = new SummaryScorer(this.matrix, this.pieceShares, groupCount);
+  cheap(
+    groupCount: number,
+    nearby = false,
+    onTried?: () => void,
+  ): MethodResult {
     const ways = searchWays(
-      scorer,
+      this.fastScorer(groupCount),
       this.positions,
       this.pieceShares,
       seededRandom(this.seed(groupCount, "cheap")),
       this.settings,
       [],
+      this.neighborsFor(nearby),
       onTried,
     );
     return finish(ways, groupCount);
@@ -226,12 +277,13 @@ export class Weighting {
 
   /**
    * The exact method's ways into `groupCount` groups; its search
-   * also starts from `seeds`, the cheap method's best ways. `onTried` is as
-   * for `cheap`.
+   * also starts from `seeds`, the cheap method's best ways. `nearby` and
+   * `onTried` are as for `cheap`.
    */
   exact(
     groupCount: number,
     seeds: readonly Way[],
+    nearby = false,
     onTried?: () => void,
   ): MethodResult {
     const scorer = new ExactScorer(this.problem(), groupCount);
@@ -242,6 +294,7 @@ export class Weighting {
       seededRandom(this.seed(groupCount, "exact")),
       exactSettings(this.settings),
       seeds.slice(0, EXACT_SEEDS).map((way) => way.labels),
+      this.neighborsFor(nearby),
       onTried,
     );
     return finish(ways, groupCount);

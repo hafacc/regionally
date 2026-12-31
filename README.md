@@ -57,7 +57,7 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones, the admin page's test, and nothing of it for anyone else |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
 | `bun restore-own-answers` | tie the answers given before sharing to their accounts (`--write` to write); see below |
-| `bun bench 64 256 1024` | time the analysis against the number of answers |
+| `bun bench 64 256 1024` | time the analysis against the number of answers; `bun bench counties 100 1000` times the first result the page shows |
 | `bun county-stats` | regenerate county land area and population from the Census |
 
 ## Setup

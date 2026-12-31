@@ -71,7 +71,7 @@ export const STATE_BY_FIPS: ReadonlyMap<string, StateInfo> = new Map(
 );
 
 /** What a map's pieces are. */
-export type PieceKind = "states";
+export type PieceKind = "states" | "counties";
 
 /** The map people paint: the whole US, one piece per state. */
 export interface MapInfo {
@@ -121,13 +121,13 @@ export const STATES_MAP: MapInfo = {
   pieceIds: STATE_IDS,
 };
 
-/** Every map: just the states. */
-export const MAPS: readonly MapInfo[] = [STATES_MAP];
-
-/** The map with this id, if there is one. */
-export function mapById(id: string): MapInfo | undefined {
-  return MAPS.find((map) => map.id === id);
-}
+/** The map whose pieces are every county, DC among them. */
+export const COUNTIES_MAP: MapInfo = {
+  id: "counties",
+  name: "Counties",
+  pieceName: "county",
+  pieceIds: ALL_COUNTY_IDS,
+};
 
 /** Fewest colors anyone is given. */
 export const MIN_COLORS = 2;

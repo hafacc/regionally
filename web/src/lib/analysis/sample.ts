@@ -3,7 +3,7 @@ export const EXACT_SAMPLE_SIZE = 1024;
 
 /**
  * A 53-bit hash of a string (cyrb53): fast, well mixed and the same
- * everywhere it runs. Not for secrets; uids are random already.
+ * everywhere it runs. Not for secrets.
  */
 export function hash53(text: string, seed = 0): number {
   let first = 0xdeadbeef ^ seed;
@@ -39,7 +39,7 @@ export function countInSample(
 
 /** One answer's place in the hashed sample. */
 export interface SampleEntry {
-  /** The answer's document id. */
+  /** The answer's id: its place in the order answers came in. */
   id: string;
   /** Its `answerHash`, or -1 for an admin's test, which is always in. */
   hash: number;

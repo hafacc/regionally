@@ -1,6 +1,8 @@
 import type { Topology } from "topojson-specification";
+import countyTopology from "us-atlas/counties-albers-10m.json";
 import atlasTopology from "us-atlas/states-albers-10m.json";
 import { type Random, randomInt } from "../src/lib/analysis/random";
+import { countyCentroids } from "../src/lib/analysis/rasterize";
 import { buildAtlas, shapesFor } from "../src/lib/atlas";
 import type { MapInfo } from "../src/lib/maps";
 
@@ -12,9 +14,16 @@ export type Camp = keyof typeof CAMP_LINES;
 
 const atlas = buildAtlas(atlasTopology as unknown as Topology);
 
+let counties: [number, number][] | null = null;
+
 /** Each of a map's pieces' projected centroid. */
 export function centroids(map: MapInfo): [number, number][] {
-  return shapesFor(map, atlas).map((shape) => shape.centroid);
+  if (map.id === "counties") {
+    counties ??= countyCentroids(countyTopology as unknown as Topology);
+    return counties;
+  } else {
+    return shapesFor(map, atlas).map((shape) => shape.centroid);
+  }
 }
 
 /** A camp's clean two-group cut: 0 west of its line, 1 east of it. */
