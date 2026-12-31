@@ -12,7 +12,13 @@ import {
   type SampleEntry,
   updateSample,
 } from "./sample";
-import { emptySummary, foldAnswers, type PairSummary, shares } from "./summary";
+import {
+  emptySummary,
+  foldAnswers,
+  type LossKind,
+  type PairSummary,
+  shares,
+} from "./summary";
 import { groupTies, type TieGroup } from "./ties";
 
 /** One saved answer as the worker needs it. */
@@ -42,6 +48,8 @@ export interface ComputeRequest {
   groupCount: number;
   /** Which method. */
   method: Method;
+  /** Which loss both methods use; `information` by default. */
+  lossKind?: LossKind;
   /** Whether to also group the near-identical ways. */
   groupTies?: boolean;
 }
@@ -65,9 +73,15 @@ interface MapState {
   // What each admin's test among them counts as.
   counts: Map<string, number>;
   sample: SampleEntry[];
-  summaries: Map<WeightKind, { summary: PairSummary; folded: Set<string> }>;
-  weightings: Map<WeightKind, Weighting>;
+  // Both keyed by `weightingKey`.
+  summaries: Map<string, { summary: PairSummary; folded: Set<string> }>;
+  weightings: Map<string, Weighting>;
   results: Map<string, MethodResult>;
+}
+
+/** What a summary and its weighting are kept under. */
+function weightingKey(weightKind: WeightKind, lossKind: LossKind): string {
+  return `${weightKind}-${lossKind}`;
 }
 
 /**
@@ -123,12 +137,17 @@ export class Engine {
     return state;
   }
 
-  private summaryFor(state: MapState, weightKind: WeightKind): PairSummary {
+  private summaryFor(
+    state: MapState,
+    weightKind: WeightKind,
+    lossKind: LossKind,
+  ): PairSummary {
     const pieceIds = state.map.pieceIds;
-    let kept = state.summaries.get(weightKind);
+    const key = weightingKey(weightKind, lossKind);
+    let kept = state.summaries.get(key);
     if (!kept) {
       kept = { summary: emptySummary(pieceIds.length), folded: new Set() };
-      state.summaries.set(weightKind, kept);
+      state.summaries.set(key, kept);
     }
     const folded = kept.folded;
     const fresh = [...state.answers].filter(([id]) => !folded.has(id));
@@ -139,6 +158,7 @@ export class Engine {
         fresh.flatMap(([id, labels]) =>
           Array.from({ length: state.counts.get(id) ?? 1 }, () => labels),
         ),
+        [lossKind],
       );
       for (const [id] of fresh) kept.folded.add(id);
     }
@@ -148,9 +168,11 @@ export class Engine {
   private weightingFor(
     state: MapState,
     weightKind: WeightKind,
+    lossKind: LossKind,
     report: Report,
   ): Weighting {
-    let weighting = state.weightings.get(weightKind);
+    const key = weightingKey(weightKind, lossKind);
+    let weighting = state.weightings.get(key);
     if (!weighting) {
       const map = state.map;
       report({ doing: "Adding up the answers", done: null });
@@ -175,11 +197,12 @@ export class Engine {
         mapId: map.id,
         weightKind,
         weights: pieceWeights(map.pieceIds, weightKind),
-        summary: this.summaryFor(state, weightKind),
+        summary: this.summaryFor(state, weightKind, lossKind),
         sample,
         sampleCounts,
+        lossKind,
       });
-      state.weightings.set(weightKind, weighting);
+      state.weightings.set(key, weighting);
     }
     return weighting;
   }
@@ -190,8 +213,10 @@ export class Engine {
     report: Report,
   ): MethodResult {
     const { weightKind, groupCount, method } = request;
-    const key = (which: Method) => `${weightKind}-${groupCount}-${which}`;
-    const weighting = this.weightingFor(state, weightKind, report);
+    const lossKind = request.lossKind ?? "information";
+    const key = (which: Method) =>
+      `${weightingKey(weightKind, lossKind)}-${groupCount}-${which}`;
+    const weighting = this.weightingFor(state, weightKind, lossKind, report);
     let cheap = state.results.get(key("cheap"));
     let exact = state.results.get(key("exact"));
     const tries =
@@ -229,14 +254,21 @@ export class Engine {
     const state = this.sync(map, request.answers);
     if (state.answers.size === 0) return null;
     const result = this.resultFor(state, request, report);
+    const lossKind = request.lossKind ?? "information";
     let ties: TieGroup[] | undefined;
     if (request.groupTies) {
-      const weighting = this.weightingFor(state, request.weightKind, () => {});
+      const weighting = this.weightingFor(
+        state,
+        request.weightKind,
+        lossKind,
+        () => {},
+      );
       ties = groupTies(
         result.ways,
         weighting.sample,
         weighting.weights,
         request.groupCount,
+        lossKind,
         weighting.sampleCounts,
       );
     }

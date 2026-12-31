@@ -16,7 +16,7 @@ import {
   searchWays,
   type Way,
 } from "./search";
-import { meanMatrix, type PairSummary, shares } from "./summary";
+import { type LossKind, meanMatrix, type PairSummary, shares } from "./summary";
 
 /** The two methods. */
 export type Method = "exact" | "cheap";
@@ -123,6 +123,8 @@ export interface WeightingInput {
   sampleCounts?: readonly number[];
   /** Search effort; defaults to `defaultSearchSettings`. */
   settings?: Partial<SearchSettings>;
+  /** Which loss both methods use; `information` by default. */
+  lossKind?: LossKind;
 }
 
 /**
@@ -141,6 +143,8 @@ export class Weighting {
   readonly sample: readonly Int8Array[];
   /** How many answers each of the sample counts as; one each when absent. */
   readonly sampleCounts: readonly number[] | undefined;
+  /** Which loss both methods use. */
+  readonly lossKind: LossKind;
   /** The summary's mean matrix. */
   readonly matrix: Float64Array;
   /** Each piece's share of the map's weight. */
@@ -158,11 +162,25 @@ export class Weighting {
     this.weights = input.weights;
     this.sample = input.sample;
     this.sampleCounts = input.sampleCounts;
+    this.lossKind = input.lossKind ?? "information";
     const built = positionsFor(input.summary, input.weights);
     this.matrix = built.matrix;
     this.pieceShares = built.pieceShares;
     this.positions = built.positions;
     this.settings = { ...defaultSearchSettings(), ...input.settings };
+  }
+
+  /** The seed for one method and k; the default loss keeps its old seeds. */
+  private seed(groupCount: number, method: Method): number {
+    return this.lossKind === "information"
+      ? partSeed(this.mapId, this.weightKind, groupCount, method)
+      : partSeed(
+          this.mapId,
+          this.weightKind,
+          groupCount,
+          method,
+          this.lossKind,
+        );
   }
 
   /** The starts and jumps `cheap` tries. */
@@ -178,10 +196,13 @@ export class Weighting {
 
   /** The sample indexed for the exact scorer. */
   problem(): PreparedProblem {
-    this.prepared ??= prepareProblem({
-      weights: this.weights,
-      answers: deduplicated(this.sample, this.sampleCounts),
-    });
+    this.prepared ??= prepareProblem(
+      {
+        weights: this.weights,
+        answers: deduplicated(this.sample, this.sampleCounts),
+      },
+      this.lossKind,
+    );
     return this.prepared;
   }
 
@@ -195,7 +216,7 @@ export class Weighting {
       scorer,
       this.positions,
       this.pieceShares,
-      seededRandom(partSeed(this.mapId, this.weightKind, groupCount, "cheap")),
+      seededRandom(this.seed(groupCount, "cheap")),
       this.settings,
       [],
       onTried,
@@ -218,7 +239,7 @@ export class Weighting {
       scorer,
       this.positions,
       this.pieceShares,
-      seededRandom(partSeed(this.mapId, this.weightKind, groupCount, "exact")),
+      seededRandom(this.seed(groupCount, "exact")),
       exactSettings(this.settings),
       seeds.slice(0, EXACT_SEEDS).map((way) => way.labels),
       onTried,

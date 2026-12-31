@@ -31,6 +31,10 @@ import type { Scorer } from "./scorer";
  * - It uses every answer, whatever its number of colors: a 2-color answer
  *   still says which pairs belong apart, which the 3- and 4-group results use.
  *
+ * With the `pairs` loss kind the summary counts each pair together as 1, so
+ * the same formula gives the chance that the answer separates the two pieces,
+ * every separation charged the same; the reasons above still hold.
+ *
  * A move updates the per-piece group sums in O(pieces); pricing one is O(1).
  */
 export class SummaryScorer implements Scorer {

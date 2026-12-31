@@ -4,12 +4,15 @@ import type { TestAnswer } from "./state-answers";
 
 /** How the results are worked out. */
 export type ResultsOptions = Required<
-  Pick<ComputeRequest, "method" | "weightKind">
+  Pick<ComputeRequest, "method" | "weightKind" | "lossKind">
 >;
 
-/** Every option at its default: the exact method, each state counting the same. */
+/**
+ * Every option at its default: the exact method, each state counting the same,
+ * and pairs in small regions counting more.
+ */
 export function defaultOptions(): ResultsOptions {
-  return { method: "exact", weightKind: "count" };
+  return { method: "exact", weightKind: "count", lossKind: "information" };
 }
 
 /**

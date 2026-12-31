@@ -230,6 +230,14 @@
       bind:value={nearIdentical}
     />
     <Segmented
+      label="Small regions"
+      choices={[
+        ["information", "Count more"],
+        ["pairs", "Count the same"],
+      ]}
+      bind:value={options.lossKind}
+    />
+    <Segmented
       label="Region size by"
       choices={WEIGHT_KIND_IDS.map(
         (kind) => [kind, weightLabel(kind)] as const,

@@ -217,6 +217,9 @@ test("sign in, paint, submit once, see results, then admin", async ({
   await expect(page.getByRole("group", { name: "Region size by" })).toHaveCount(
     0,
   );
+  await expect(page.getByRole("group", { name: "Small regions" })).toHaveCount(
+    0,
+  );
   await page
     .getByRole("group", { name: "Regions" })
     .getByRole("button", { name: "2", exact: true })
@@ -303,7 +306,13 @@ test("sign in, paint, submit once, see results, then admin", async ({
     path: `${SCREENSHOTS}/admin-grouped-desktop.png`,
     fullPage: true,
   });
-  // No score is shown.
+  // No score is shown, whatever the options.
+  await page.getByRole("button", { name: "Count the same" }).click();
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText(/loss|bits|0\.\d/i);
+  await expect(cards.first()).toBeVisible();
+  await page.getByRole("button", { name: "Count more" }).click();
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText(/loss|bits|0\.\d/i);
   await page.getByRole("button", { name: "All answers" }).click();
   const submissions = page.getByTestId("submissions").locator("li");

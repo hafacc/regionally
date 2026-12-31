@@ -14,15 +14,24 @@ import {
   type SampleEntry,
   updateSample,
 } from "../src/lib/analysis/sample";
+import {
+  ExactScorer,
+  integerWeights,
+  type Problem,
+  prepareProblem,
+} from "../src/lib/analysis/scorer";
 import { groupingDistance } from "../src/lib/analysis/search";
 import {
   emptySummary,
   foldAnswers,
+  LOSS_KIND_IDS,
+  type LossKind,
   meanMatrix,
   type PairSummary,
   shares,
 } from "../src/lib/analysis/summary";
 import { groupTies, MAX_TIE_DISTANCE } from "../src/lib/analysis/ties";
+import { pairDisagreement } from "../src/lib/analysis/vi";
 import {
   encodeAssignment,
   type MapInfo,
@@ -436,6 +445,187 @@ describe("groupTies", () => {
       2,
     );
     expect(groups.map(({ ties }) => ties.length)).toEqual([0, 0]);
+  });
+});
+
+describe("counting every pair the same", () => {
+  it("adds 1 to each pair an answer puts together", () => {
+    const summary = emptySummary(4);
+    foldAnswers(
+      [summary],
+      [shares([1, 1, 1, 1])],
+      [Int8Array.of(0, 0, 0, 1), Int8Array.of(0, 1, 1, 1)],
+      ["pairs"],
+    );
+    const matrix = meanMatrix(summary);
+    expect(matrix[0 * 4 + 1]).toBe(0.5);
+    expect(matrix[1 * 4 + 2]).toBe(1);
+    expect(matrix[0 * 4 + 3]).toBe(0);
+    expect(matrix[3 * 4 + 3]).toBe(1);
+  });
+
+  it("measures the chance a pair drawn by weight is split one way only", () => {
+    const random = seededRandom(11);
+    const weights = Float64Array.from({ length: 12 }, () => 0.5 + random());
+    const left = Int8Array.from({ length: 12 }, () => Math.floor(random() * 3));
+    const right = Int8Array.from({ length: 12 }, () =>
+      Math.floor(random() * 4),
+    );
+    let total = 0;
+    let disagreeing = 0;
+    for (let first = 0; first < 12; first++) {
+      for (let second = 0; second < 12; second++) {
+        const pairWeight = weights[first] * weights[second];
+        total += pairWeight;
+        if (
+          (left[first] === left[second]) !==
+          (right[first] === right[second])
+        ) {
+          disagreeing += pairWeight;
+        }
+      }
+    }
+    expect(pairDisagreement(left, right, weights)).toBeCloseTo(
+      disagreeing / total,
+      12,
+    );
+    const renamed = left.map((label) => 5 - label);
+    expect(pairDisagreement(left, renamed, weights)).toBeCloseTo(0, 12);
+  });
+
+  it("gives an exact loss of zero for an answer's own grouping", () => {
+    const answer = Int8Array.of(0, 0, 1, 1, 2, 2, 1);
+    const scorer = new ExactScorer(
+      prepareProblem(
+        {
+          weights: Float64Array.of(1, 2, 3, 4, 5, 6, 7),
+          answers: [{ labels: answer, multiplicity: 2 }],
+        },
+        "pairs",
+      ),
+      3,
+    );
+    scorer.load(Int8Array.of(2, 2, 0, 0, 1, 1, 0));
+    expect(scorer.score()).toBeCloseTo(0, 12);
+    scorer.load(Int8Array.of(2, 2, 0, 0, 1, 1, 1));
+    expect(scorer.score()).toBeGreaterThan(0.01);
+  });
+
+  it("scores the mean pair disagreement and updates it incrementally", () => {
+    const random = seededRandom(12);
+    const pieceCount = 40;
+    const problem: Problem = {
+      weights: Float64Array.from(
+        { length: pieceCount },
+        () => 0.2 + random() * 5,
+      ),
+      answers: Array.from({ length: 9 }, (_, index) => ({
+        labels: Int8Array.from({ length: pieceCount }, () =>
+          Math.floor(random() * (2 + (index % 5))),
+        ),
+        multiplicity: 1 + (index % 3),
+      })),
+    };
+    const units = integerWeights(problem.weights);
+    const meanDisagreement = (labels: ArrayLike<number>) => {
+      let sum = 0;
+      let count = 0;
+      for (const answer of problem.answers) {
+        sum +=
+          answer.multiplicity * pairDisagreement(labels, answer.labels, units);
+        count += answer.multiplicity;
+      }
+      return sum / count;
+    };
+    const scorer = new ExactScorer(prepareProblem(problem, "pairs"), 3);
+    scorer.load(
+      Int8Array.from({ length: pieceCount }, (_, index) => index % 3),
+    );
+    expect(scorer.score()).toBeCloseTo(meanDisagreement(scorer.labels), 12);
+    for (let step = 0; step < 200; step++) {
+      const piece = Math.floor(random() * pieceCount);
+      const target = Math.floor(random() * 3);
+      if (!scorer.canMove(piece)) continue;
+      const before = scorer.score();
+      const delta = scorer.moveDelta(piece, target);
+      scorer.move(piece, target, delta);
+      expect(scorer.score() - before).toBeCloseTo(delta, 12);
+      expect(scorer.score()).toBeCloseTo(meanDisagreement(scorer.labels), 12);
+    }
+  });
+
+  // Six states, three answers: counting pairs in small groups more picks
+  // state 5 alone; counting every pair the same picks {1, 2, 3}.
+  const answers = ["200021", "021110", "121210"].map((digits) =>
+    Int8Array.from(digits, Number),
+  );
+  const pieceShares = shares(new Array(6).fill(1));
+  const splits = Array.from({ length: 31 }, (_, mask) =>
+    Int8Array.from({ length: 6 }, (_, piece) =>
+      piece < 5 && ((mask + 1) >> piece) & 1 ? 1 : 0,
+    ),
+  );
+  const bestBy = (score: (labels: Int8Array) => number) =>
+    splits
+      .map((labels) => ({ labels: labels.join(""), loss: score(labels) }))
+      .sort((left, right) => left.loss - right.loss)[0].labels;
+  const expected: Record<LossKind, string> = {
+    information: "111110",
+    pairs: "011100",
+  };
+
+  for (const lossKind of LOSS_KIND_IDS) {
+    it(`ranks the two-way splits by its own loss (${lossKind})`, () => {
+      const summary = emptySummary(6);
+      foldAnswers([summary], [pieceShares], answers, [lossKind]);
+      const cheap = new SummaryScorer(meanMatrix(summary), pieceShares, 2);
+      const exact = new ExactScorer(
+        prepareProblem(
+          {
+            weights: new Float64Array(6).fill(1),
+            answers: answers.map((labels) => ({ labels, multiplicity: 1 })),
+          },
+          lossKind,
+        ),
+        2,
+      );
+      expect(
+        bestBy((labels) => {
+          cheap.load(labels);
+          return cheap.score();
+        }),
+      ).toBe(expected[lossKind]);
+      expect(
+        bestBy((labels) => {
+          exact.load(labels);
+          return exact.score();
+        }),
+      ).toBe(expected[lossKind]);
+    });
+  }
+
+  it("runs the whole analysis, with ways scored by their own loss", () => {
+    const sample = randomAnswers(STATES_MAP.pieceIds.length, 30, 13);
+    const weights = pieceWeights(STATES_MAP.pieceIds, "count");
+    const summary = emptySummary(STATES_MAP.pieceIds.length);
+    foldAnswers([summary], [shares(weights)], sample, ["pairs"]);
+    const weighting = new Weighting({
+      mapId: STATES_MAP.id,
+      weightKind: "count",
+      weights,
+      summary,
+      sample,
+      lossKind: "pairs",
+      settings: { restarts: 4, jumps: 4 },
+    });
+    const [best] = weighting.exact(3, weighting.cheap(3).ways).ways;
+    const mean =
+      sample.reduce(
+        (sum, answer) => sum + pairDisagreement(best.labels, answer, weights),
+        0,
+      ) / sample.length;
+    expect(best.loss).toBeCloseTo(mean, 9);
+    expect(best.loss).toBeLessThan(1);
   });
 });
 
