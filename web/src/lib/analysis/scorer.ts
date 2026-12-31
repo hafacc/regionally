@@ -1,3 +1,5 @@
+import type { LossKind } from "./summary";
+
 /**
  * A k-grouping of a map's pieces and its loss, kept current under
  * single-piece moves. Both methods' scorers implement it, so search and
@@ -18,7 +20,7 @@ export interface Scorer {
   load(labels: ArrayLike<number>): void;
   /** Recount from the labels, clearing any drift from incremental updates. */
   recompute(): void;
-  /** The grouping's loss, in bits. */
+  /** The grouping's loss: bits for the `information` loss, a chance for `pairs`. */
   score(): number;
   /** Whether `piece` may leave its group without emptying it. */
   canMove(piece: number): boolean;
@@ -52,14 +54,21 @@ export interface Problem {
 
 /** A problem indexed for fast scoring; build once, share across scorers. */
 export interface PreparedProblem {
+  /** Which loss it scores. */
+  readonly lossKind: LossKind;
   /** Number of pieces. */
   readonly pieceCount: number;
   /** Number of (deduplicated) answers. */
   readonly answerCount: number;
   /** Weights as whole units (see `integerWeights`). */
   readonly weights: Int32Array;
-  /** `x ln x` for every whole x up to the total weight. */
-  readonly xlogxTable: Float64Array;
+  /**
+   * The cell function for every whole x up to the total weight: `x ln x`
+   * for the `information` loss, `x^2` for `pairs`.
+   */
+  readonly cellTable: Float64Array;
+  /** What the summed cells are divided by to give the loss: `ln 2` for bits, or 1. */
+  readonly lossDivisor: number;
   /** One more than the largest answer label. */
   readonly labelStride: number;
   /** Where each piece's answer entries start; one past the end at the end. */
@@ -68,9 +77,12 @@ export interface PreparedProblem {
   readonly entryAnswer: Int32Array;
   /** That answer's label for the piece of each entry. */
   readonly entryLabel: Int8Array;
-  /** Multiplicity share over the answer's total weight. */
+  /**
+   * Multiplicity share over the answer's total weight (`information`) or its
+   * square (`pairs`).
+   */
   readonly answerFactor: Float64Array;
-  /** Sum of x ln x over each answer's own group weights. */
+  /** Sum of the cell function over each answer's own group weights. */
   readonly answerConstant: Float64Array;
 }
 
@@ -81,8 +93,8 @@ export const WEIGHT_UNITS = 1 << 18;
  * Weights as whole units, so every contingency cell is an integer and x ln x
  * is a table lookup. Equal weights (piece count) stay exactly 1 each; any
  * other weighting is scaled to `WEIGHT_UNITS` in total and rounded, with every
- * piece worth at least one unit. VI only depends on weight ratios, so the
- * scale is free; the rounding moves a piece's share by under half a unit.
+ * piece worth at least one unit. Both losses only depend on weight ratios, so
+ * the scale is free; the rounding moves a piece's share by under half a unit.
  */
 export function integerWeights(weights: ArrayLike<number>): Int32Array {
   const first = weights[0];
@@ -102,15 +114,22 @@ export function integerWeights(weights: ArrayLike<number>): Int32Array {
   }
 }
 
-/** Index a problem by piece, so a move touches only the answers covering it. */
-export function prepareProblem(problem: Problem): PreparedProblem {
+/**
+ * Index a problem by piece, so a move touches only the answers covering it,
+ * for the `information` loss (VI, the default) or the `pairs` loss.
+ */
+export function prepareProblem(
+  problem: Problem,
+  lossKind: LossKind = "information",
+): PreparedProblem {
   const pieceCount = problem.weights.length;
   const weights = integerWeights(problem.weights);
   let totalWeight = 0;
   for (const weight of weights) totalWeight += weight;
-  const xlogxTable = new Float64Array(totalWeight + 1);
+  const cellTable = new Float64Array(totalWeight + 1);
   for (let value = 1; value <= totalWeight; value++) {
-    xlogxTable[value] = value * Math.log(value);
+    cellTable[value] =
+      lossKind === "pairs" ? value * value : value * Math.log(value);
   }
   const answerCount = problem.answers.length;
   let maxLabel = 0;
@@ -151,18 +170,22 @@ export function prepareProblem(problem: Problem): PreparedProblem {
       }
     }
     let constant = 0;
-    for (const value of labelWeights) constant += xlogxTable[value];
+    for (const value of labelWeights) constant += cellTable[value];
     answerConstant[answerIndex] = constant;
+    const normalizer =
+      lossKind === "pairs" ? answerWeight * answerWeight : answerWeight;
     answerFactor[answerIndex] =
       answerWeight > 0
-        ? answer.multiplicity / totalMultiplicity / answerWeight
+        ? answer.multiplicity / totalMultiplicity / normalizer
         : 0;
   });
   return {
+    lossKind,
     pieceCount,
     answerCount,
     weights,
-    xlogxTable,
+    cellTable,
+    lossDivisor: lossKind === "pairs" ? 1 : Math.LN2,
     labelStride,
     entryStart,
     entryAnswer,
@@ -180,7 +203,9 @@ export function prepareProblem(problem: Problem): PreparedProblem {
  * Per answer `a`, with `n` the joint weights, `m` the grouping's group weights
  * over the answer's pieces and `c` the answer's own group weights:
  * `VI_a = (sum c ln c + sum m ln m - 2 sum n ln n) / W_a`. Only the `n` and `m`
- * cells of the two groups a piece moves between change.
+ * cells of the two groups a piece moves between change. The `pairs` loss is
+ * the same with `x ln x` replaced by `x^2` and `W_a` by `W_a^2`: the weighted
+ * pair-disagreement (Mirkin) distance.
  */
 export class ExactScorer implements Scorer {
   /** Number of groups. */
@@ -196,6 +221,7 @@ export class ExactScorer implements Scorer {
 
   private readonly weights: Int32Array;
   private readonly table: Float64Array;
+  private readonly lossDivisor: number;
   private readonly answerCount: number;
   private readonly labelStride: number;
   private readonly entryStart: Int32Array;
@@ -206,14 +232,16 @@ export class ExactScorer implements Scorer {
   private readonly joint: Int32Array;
   private readonly marginal: Int32Array;
   private readonly targetDeltas: Float64Array;
-  private scoreNats = 0;
+  // The score before dividing by `lossDivisor`: nats for VI.
+  private cellTotal = 0;
 
   /** Set up for `groupCount` groups; call `load` before anything else. */
   constructor(prepared: PreparedProblem, groupCount: number) {
     this.groupCount = groupCount;
     this.pieceCount = prepared.pieceCount;
     this.weights = prepared.weights;
-    this.table = prepared.xlogxTable;
+    this.table = prepared.cellTable;
+    this.lossDivisor = prepared.lossDivisor;
     this.answerCount = prepared.answerCount;
     this.labelStride = prepared.labelStride;
     this.entryStart = prepared.entryStart;
@@ -267,12 +295,12 @@ export class ExactScorer implements Scorer {
       }
       total += this.answerFactor[answer] * terms;
     }
-    this.scoreNats = total;
+    this.cellTotal = total;
   }
 
-  /** Mean VI against the answers, in bits. */
+  /** Mean VI against the answers, in bits, or mean pair disagreement. */
   score(): number {
-    return Math.max(0, this.scoreNats / Math.LN2);
+    return Math.max(0, this.cellTotal / this.lossDivisor);
   }
 
   /** Whether `piece` may leave its group without emptying it. */
@@ -315,7 +343,7 @@ export class ExactScorer implements Scorer {
           table[targetMarginal + weight] -
           table[targetMarginal]);
     }
-    return total / Math.LN2;
+    return total / this.lossDivisor;
   }
 
   /**
@@ -363,7 +391,7 @@ export class ExactScorer implements Scorer {
     let bestDelta = threshold;
     for (let target = 0; target < groups; target++) {
       if (target === source) continue;
-      const delta = deltas[target] / Math.LN2;
+      const delta = deltas[target] / this.lossDivisor;
       if (delta < bestDelta) {
         bestDelta = delta;
         bestTarget = target;
@@ -397,6 +425,6 @@ export class ExactScorer implements Scorer {
     this.labels[piece] = target;
     this.groupSizes[source]--;
     this.groupSizes[target]++;
-    this.scoreNats += deltaBits * Math.LN2;
+    this.cellTotal += deltaBits * this.lossDivisor;
   }
 }

@@ -19,7 +19,8 @@ Results are only shown to people who have answered, so they can't sway an answer
 
 An **Admin** button in the header, for admins alone, opens the admin page. It shows every answer (as a small map with its
 number of colors and day) and the results, with more options: the fast method, region sizes by land area or
-population, and near-identical splits grouped. Nothing else on the site mentions it.
+population, near-identical splits grouped, and every pair of states together counted the same, however small their
+region. Nothing else on the site mentions it.
 
 **Paint a test** on the admin page adds an answer of the admin's: **Submit test** counts the painting as one more answer
 and shows it beside the results. A test starts with the account's number of colors, and the admin can pick another, 2 to

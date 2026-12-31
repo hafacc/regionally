@@ -1,5 +1,6 @@
 import { alignTo, groupingDistance, type Way } from "./search";
-import { variationOfInformation } from "./vi";
+import type { LossKind } from "./summary";
+import { lossBetween } from "./vi";
 
 /** Most states a way may differ from its group's best and still join it. */
 export const MAX_TIE_DISTANCE = 3;
@@ -22,9 +23,10 @@ function perAnswer(
   labels: ArrayLike<number>,
   answers: readonly ArrayLike<number>[],
   weights: ArrayLike<number>,
+  lossKind: LossKind,
 ): Float64Array {
   return Float64Array.from(answers, (answer) =>
-    variationOfInformation(labels, answer, weights),
+    lossBetween(lossKind, labels, answer, weights),
   );
 }
 
@@ -58,21 +60,25 @@ function sameWithinError(
 /**
  * Group the listed ways (lowest loss first) so each near-identical way joins
  * the best way it is close to. A way ties a better one when it differs in at
- * most `MAX_TIE_DISTANCE` states and its mean exact loss to the answers (VI)
- * is within two standard errors of the better one's, either way: another set
- * of answers of the same size could plausibly put them the other way round.
- * The fast method's ways are compared by the exact loss too. Every way is
- * compared with its group's best, never with another tied way, so groups can't
- * chain. Each answer counts `multiplicity` times, once where absent.
+ * most `MAX_TIE_DISTANCE` states and its mean exact loss to the answers (VI,
+ * or pair disagreement for the `pairs` loss kind) is within two standard
+ * errors of the better one's, either way: another set of answers of the same
+ * size could plausibly put them the other way round. The fast method's ways
+ * are compared by the exact loss too. Every way is compared with its group's
+ * best, never with another tied way, so groups can't chain. Each answer counts
+ * `multiplicity` times, once where absent.
  */
 export function groupTies(
   ways: readonly Way[],
   answers: readonly ArrayLike<number>[],
   weights: ArrayLike<number>,
   groupCount: number,
+  lossKind: LossKind = "information",
   multiplicity?: ArrayLike<number>,
 ): TieGroup[] {
-  const losses = ways.map((way) => perAnswer(way.labels, answers, weights));
+  const losses = ways.map((way) =>
+    perAnswer(way.labels, answers, weights, lossKind),
+  );
   const claimed = new Set<number>();
   const groups: TieGroup[] = [];
   ways.forEach((leader, leaderIndex) => {

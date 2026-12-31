@@ -1,4 +1,18 @@
 /**
+ * What a pair of pieces put together is worth, for both methods. With
+ * `information` (the default), a pair together in a small group counts more:
+ * the cheap method adds the group's surprisal, and the exact method's loss is
+ * the variation of information, in bits. With `pairs`, every pair together
+ * counts the same: the cheap method adds 1, and the exact method's loss is the
+ * chance a pair of pieces drawn by weight is together in one grouping and
+ * apart in the other (VI with entropy replaced by `1 - sum p^2`).
+ */
+export type LossKind = "information" | "pairs";
+
+/** Every loss kind, the default first. */
+export const LOSS_KIND_IDS: readonly LossKind[] = ["information", "pairs"];
+
+/**
  * The cheap method's fixed-size summary of every answer on a map: one running
  * total per pair of pieces (upper triangle, diagonal included).
  *
@@ -8,7 +22,8 @@
  * where the other is: a pair together in a small group counts for more than
  * a pair together in a big one. The diagonal collects each answer's
  * surprisal for the piece's own group, so its weighted mean is the answers'
- * mean entropy.
+ * mean entropy. With the `pairs` loss kind an answer adds 1 instead, so each
+ * total counts the answers that put the pair together.
  *
  * Its size is fixed by the map, folding an answer in touches each pair at
  * most once, and the totals never need the answers again.
@@ -65,7 +80,8 @@ export function groupSurprisals(
 
 /**
  * Fold answers into summaries, one summary per weighting (all of the same
- * map), with `pieceShares[w]` the piece shares for `summaries[w]`. Folding
+ * map), with `pieceShares[w]` the piece shares for `summaries[w]` and
+ * `lossKinds[w]` its loss kind (`information` where absent). Folding
  * the same answers in the same order always gives the same totals, so a
  * summary updated batch by batch equals one rebuilt from scratch.
  */
@@ -73,6 +89,7 @@ export function foldAnswers(
   summaries: readonly PairSummary[],
   pieceShares: readonly Float64Array[],
   answers: Iterable<ArrayLike<number>>,
+  lossKinds: readonly LossKind[] = [],
 ): void {
   const pieceCount = summaries[0]?.pieceCount ?? 0;
   const offsets = Float64Array.from({ length: pieceCount }, (_, row) =>
@@ -93,7 +110,10 @@ export function foldAnswers(
       members[labels[piece]].push(piece);
     }
     summaries.forEach((summary, kind) => {
-      const surprisals = groupSurprisals(labels, pieceShares[kind], labelCount);
+      const surprisals =
+        lossKinds[kind] === "pairs"
+          ? new Float64Array(labelCount).fill(1)
+          : groupSurprisals(labels, pieceShares[kind], labelCount);
       const totals = summary.totals;
       members.forEach((group, label) => {
         const value = surprisals[label];
