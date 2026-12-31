@@ -304,3 +304,45 @@ test("a vote that can't be checked says so instead of asking for another", async
   await expect(page.getByTestId("painted")).toHaveText("0/50");
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+for (const [which, saved] of [
+  ["whose reply was lost is kept", true],
+  ["after another from this account is turned down", false],
+] as const) {
+  test(`an answer ${which}`, async ({ page }) => {
+    const painted = "0".repeat(20) + "1".repeat(20) + "2".repeat(10);
+    await page.goto("/");
+    await page.evaluate(
+      ([idKey, googleId, draftKey, draft]) => {
+        localStorage.setItem(idKey, googleId);
+        localStorage.setItem(draftKey, draft);
+      },
+      [GOOGLE_ID_KEY, googleIdDealt(3), DRAFT_KEY, painted],
+    );
+    await page.getByRole("button", { name: "Sign in with Google" }).click();
+    await expect(page.getByTestId("painted")).toHaveText("50/50");
+    // Saved behind this page's back: this very answer, or an earlier one.
+    await page.evaluate(
+      ([uid, assignment]) => {
+        localStorage.setItem("regionally:local:voters", JSON.stringify([uid]));
+        localStorage.setItem(
+          "regionally:local:answers",
+          JSON.stringify([{ id: "1", colorCount: 3, assignment, day: 0 }]),
+        );
+      },
+      [LOCAL_UID, saved ? painted : painted.split("").reverse().join("")],
+    );
+    await page.getByRole("button", { name: "Submit" }).click();
+    await page.getByRole("button", { name: "Submit for good" }).click();
+    await expect(
+      page.getByRole("heading", { name: "The consensus regions" }),
+    ).toBeVisible();
+    if (saved) {
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    } else {
+      await expect(page.getByRole("alert")).toHaveText(
+        "This account has already submitted an answer, so this one wasn't saved.",
+      );
+    }
+  });
+}
