@@ -128,10 +128,7 @@
         </svg>
         Sign in with Google
       </Button>
-      <p class="max-w-sm text-sm text-muted">
-        One answer per Google account. Your answer is stored without your name
-        or account.
-      </p>
+      <p class="max-w-sm text-sm text-muted">One answer per Google account.</p>
       {#if !backend.shared}
         <p
           class="max-w-sm rounded-xl bg-pending-soft px-3 py-2 text-sm text-pending"

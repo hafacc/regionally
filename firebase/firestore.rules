@@ -162,5 +162,12 @@ service cloud.firestore {
     match /voters/{key} {
       allow get: if signedIn() && key == myKey() && hasVoted();
     }
+
+    // The answers given before sharing existed, each tied back to its
+    // account by `web/scripts/restore-own-answers.ts` so its owner can share
+    // it: `{ record }`. Only that account reads it; no client writes.
+    match /own/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
   }
 }

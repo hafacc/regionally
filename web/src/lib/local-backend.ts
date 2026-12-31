@@ -1,5 +1,5 @@
 import type { Account, Backend, StoredAnswer } from "./backend";
-import { utcDay } from "./backend";
+import { decodeRecord, utcDay } from "./backend";
 
 /** The one pretend account's uid. */
 const LOCAL_UID = "local-user";
@@ -16,6 +16,8 @@ export const LOCAL_KEYS = {
   googleId: "regionally:local:google-id",
   /** Uids that are admins; set by hand or by a test. */
   admins: "regionally:local:admins",
+  /** The pretend account's answer as a record, as `own/{uid}` keeps one; set by hand or by a test. */
+  own: "regionally:local:own",
 } as const;
 
 function readList<Item>(key: string): Item[] {
@@ -106,6 +108,9 @@ export function localBackend(): Backend {
     },
     async answers() {
       return readList<StoredAnswer>(LOCAL_KEYS.answers);
+    },
+    async ownAnswer() {
+      return decodeRecord(localStorage.getItem(LOCAL_KEYS.own) ?? "");
     },
   };
 }

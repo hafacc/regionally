@@ -14,10 +14,10 @@
  * change.
  */
 
-import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { applicationDefault, initializeApp } from "firebase-admin/app";
 import { type Auth, getAuth, type UserRecord } from "firebase-admin/auth";
+import { defaultProject } from "./default-project";
 
 /** Find an account by email or uid. */
 export async function findUser(auth: Auth, who: string): Promise<UserRecord> {
@@ -41,17 +41,6 @@ export async function setAdmin(
     admin ? { ...others, admin: true } : others,
   );
   return auth.getUser(user.uid);
-}
-
-function defaultProject(): string | undefined {
-  try {
-    const rc = JSON.parse(
-      readFileSync(new URL("../../.firebaserc", import.meta.url), "utf8"),
-    );
-    return rc.projects?.default;
-  } catch {
-    return undefined;
-  }
 }
 
 async function main(): Promise<void> {
