@@ -1,34 +1,53 @@
 import type { ComputeRequest, WorkerAnswer } from "./analysis/engine";
 import type { StoredAnswer } from "./backend";
+import type { WeightKind } from "./maps";
 import type { TestAnswer } from "./state-answers";
+import type { VariantId } from "./variants";
 
-/** How the results are worked out. */
+/**
+ * What a map's results group sizes by unless an admin changes it: the
+ * states each count the same; counties count by land area, since equal
+ * counties would let Texas's 254 outweigh Alaska.
+ */
+export function defaultWeightKind(variantId: VariantId): WeightKind {
+  return variantId === "states" ? "count" : "area";
+}
+
+/** How the states' or counties' results are worked out. */
 export type ResultsOptions = Required<
-  Pick<ComputeRequest, "method" | "weightKind" | "lossKind">
+  Pick<ComputeRequest, "method" | "weightKind" | "lossKind" | "nearbyMoves">
 >;
 
 /**
- * Every option at its default: the exact method, each state counting the same,
- * and pairs in small regions counting more.
+ * Every option at its default: the exact method on the default weighting and
+ * loss, and on the counties each move kept to nearby regions.
  */
-export function defaultOptions(): ResultsOptions {
-  return { method: "exact", weightKind: "count", lossKind: "information" };
+export function defaultOptions(
+  variantId: "states" | "counties",
+): ResultsOptions {
+  return {
+    method: "exact",
+    weightKind: defaultWeightKind(variantId),
+    lossKind: "information",
+    nearbyMoves: variantId !== "states",
+  };
 }
 
 /**
- * The request the results make with every option at its default,
- * near-identical ways apart.
+ * The request the states' or counties' results make with every option at
+ * its default, near-identical ways apart.
  */
 export function defaultRequest(
+  variantId: "states" | "counties",
   groupCount: number,
   answers: readonly WorkerAnswer[],
 ): Omit<ComputeRequest, "requestId"> {
   return {
-    mapId: "states",
+    mapId: variantId,
     answers,
     groupCount,
     groupTies: false,
-    ...defaultOptions(),
+    ...defaultOptions(variantId),
   };
 }
 

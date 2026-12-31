@@ -1,3 +1,4 @@
+import { type AnswerIndex, indexAnswers } from "./answer-index";
 import type { LossKind } from "./summary";
 
 /**
@@ -27,16 +28,16 @@ export interface Scorer {
   /** Change in loss (bits) if `piece` moved to `target`. */
   moveDelta(piece: number, target: number): number;
   /**
-   * The move of `piece` that lowers the loss most. Returns the target, or -1
-   * if no move's delta is below `threshold` bits, and leaves its delta in
-   * `lastBestDelta`.
+   * The move of `piece` that lowers the loss most, to any group or only to
+   * those `allowed` marks. Returns the target, or -1 if no move's delta is
+   * below `threshold` bits, and leaves its delta in `lastBestDelta`.
    */
-  bestMove(piece: number, threshold: number): number;
+  bestMove(piece: number, threshold: number, allowed?: Uint8Array): number;
   /** Move `piece` to `target`, given the delta `moveDelta` returned for it. */
   move(piece: number, target: number, deltaBits: number): void;
 }
 
-/** One answer as the exact method sees it: a label per piece of the map. */
+/** One answer as the exact method sees it, with how many it stands for. */
 export interface ProblemAnswer {
   /** Group per piece. */
   labels: Int8Array;
@@ -56,12 +57,14 @@ export interface Problem {
 export interface PreparedProblem {
   /** Which loss it scores. */
   readonly lossKind: LossKind;
+  /** The answers, indexed by piece. */
+  readonly index: AnswerIndex;
   /** Number of pieces. */
   readonly pieceCount: number;
   /** Number of (deduplicated) answers. */
   readonly answerCount: number;
-  /** Weights as whole units (see `integerWeights`). */
-  readonly weights: Int32Array;
+  /** Weight per piece as whole units (see `integerWeights`). */
+  readonly units: Int32Array;
   /**
    * The cell function for every whole x up to the total weight: `x ln x`
    * for the `information` loss, `x^2` for `pairs`.
@@ -69,19 +72,13 @@ export interface PreparedProblem {
   readonly cellTable: Float64Array;
   /** What the summed cells are divided by to give the loss: `ln 2` for bits, or 1. */
   readonly lossDivisor: number;
-  /** One more than the largest answer label. */
-  readonly labelStride: number;
-  /** Where each piece's answer entries start; one past the end at the end. */
-  readonly entryStart: Int32Array;
-  /** Answer of each entry. */
-  readonly entryAnswer: Int32Array;
-  /** That answer's label for the piece of each entry. */
-  readonly entryLabel: Int8Array;
   /**
-   * Multiplicity share over the answer's total weight (`information`) or its
-   * square (`pairs`).
+   * Multiplicity share times `answerScale`: what each answer's cells are
+   * multiplied by in the mean.
    */
   readonly answerFactor: Float64Array;
+  /** One over the answer's total weight (`information`) or its square (`pairs`). */
+  readonly answerScale: Float64Array;
   /** Sum of the cell function over each answer's own group weights. */
   readonly answerConstant: Float64Array;
 }
@@ -99,15 +96,15 @@ export const WEIGHT_UNITS = 1 << 18;
 export function integerWeights(weights: ArrayLike<number>): Int32Array {
   const first = weights[0];
   let allEqual = true;
-  let total = 0;
+  let sum = 0;
   for (let index = 0; index < weights.length; index++) {
-    total += weights[index];
+    sum += weights[index];
     if (weights[index] !== first) allEqual = false;
   }
-  if (allEqual || total <= 0) {
+  if (allEqual || sum <= 0) {
     return new Int32Array(weights.length).fill(1);
   } else {
-    const scale = WEIGHT_UNITS / total;
+    const scale = WEIGHT_UNITS / sum;
     return Int32Array.from({ length: weights.length }, (_, index) =>
       Math.max(1, Math.round(weights[index] * scale)),
     );
@@ -122,75 +119,73 @@ export function prepareProblem(
   problem: Problem,
   lossKind: LossKind = "information",
 ): PreparedProblem {
-  const pieceCount = problem.weights.length;
-  const weights = integerWeights(problem.weights);
+  return prepareIndexed(
+    indexAnswers(problem.answers, problem.weights.length),
+    problem.weights,
+    lossKind,
+  );
+}
+
+/** Ready already indexed answers for one weighting and loss kind. */
+export function prepareIndexed(
+  index: AnswerIndex,
+  weights: ArrayLike<number>,
+  lossKind: LossKind = "information",
+): PreparedProblem {
+  const { pieceCount, answerCount, labelStride } = index;
+  const units = integerWeights(weights);
   let totalWeight = 0;
-  for (const weight of weights) totalWeight += weight;
+  for (const unit of units) totalWeight += unit;
   const cellTable = new Float64Array(totalWeight + 1);
   for (let value = 1; value <= totalWeight; value++) {
     cellTable[value] =
       lossKind === "pairs" ? value * value : value * Math.log(value);
   }
-  const answerCount = problem.answers.length;
-  let maxLabel = 0;
-  const entryStart = new Int32Array(pieceCount + 1);
-  for (const answer of problem.answers) {
-    for (let piece = 0; piece < pieceCount; piece++) {
-      const label = answer.labels[piece];
-      if (label >= 0) {
-        entryStart[piece + 1]++;
-        if (label > maxLabel) maxLabel = label;
-      }
-    }
-  }
-  const labelStride = maxLabel + 1;
+  const labelWeights = new Float64Array(answerCount * labelStride);
+  const answerWeight = new Float64Array(answerCount);
   for (let piece = 0; piece < pieceCount; piece++) {
-    entryStart[piece + 1] += entryStart[piece];
-  }
-  const entryCount = entryStart[pieceCount];
-  const entryAnswer = new Int32Array(entryCount);
-  const entryLabel = new Int8Array(entryCount);
-  const cursor = entryStart.slice(0, pieceCount);
-  let totalMultiplicity = 0;
-  for (const answer of problem.answers)
-    totalMultiplicity += answer.multiplicity;
-  const answerFactor = new Float64Array(answerCount);
-  const answerConstant = new Float64Array(answerCount);
-  problem.answers.forEach((answer, answerIndex) => {
-    let answerWeight = 0;
-    const labelWeights = new Int32Array(labelStride);
-    for (let piece = 0; piece < pieceCount; piece++) {
-      const label = answer.labels[piece];
-      if (label >= 0) {
-        const entry = cursor[piece]++;
-        entryAnswer[entry] = answerIndex;
-        entryLabel[entry] = label;
-        answerWeight += weights[piece];
-        labelWeights[label] += weights[piece];
-      }
+    const unit = units[piece];
+    for (
+      let entry = index.entryStart[piece];
+      entry < index.entryStart[piece + 1];
+      entry++
+    ) {
+      const answer = index.entryAnswer[entry];
+      labelWeights[answer * labelStride + index.entryLabel[entry]] += unit;
+      answerWeight[answer] += unit;
     }
+  }
+  let totalMultiplicity = 0;
+  for (const multiplicity of index.multiplicity) {
+    totalMultiplicity += multiplicity;
+  }
+  const answerConstant = new Float64Array(answerCount);
+  const answerScale = new Float64Array(answerCount);
+  const answerFactor = new Float64Array(answerCount);
+  for (let answer = 0; answer < answerCount; answer++) {
     let constant = 0;
-    for (const value of labelWeights) constant += cellTable[value];
-    answerConstant[answerIndex] = constant;
-    const normalizer =
-      lossKind === "pairs" ? answerWeight * answerWeight : answerWeight;
-    answerFactor[answerIndex] =
-      answerWeight > 0
-        ? answer.multiplicity / totalMultiplicity / normalizer
+    for (let label = 0; label < labelStride; label++) {
+      constant += cellTable[labelWeights[answer * labelStride + label]];
+    }
+    answerConstant[answer] = constant;
+    const weight = answerWeight[answer];
+    const normalizer = lossKind === "pairs" ? weight * weight : weight;
+    answerScale[answer] = weight > 0 ? 1 / normalizer : 0;
+    answerFactor[answer] =
+      weight > 0
+        ? index.multiplicity[answer] / totalMultiplicity / normalizer
         : 0;
-  });
+  }
   return {
     lossKind,
+    index,
     pieceCount,
     answerCount,
-    weights,
+    units,
     cellTable,
     lossDivisor: lossKind === "pairs" ? 1 : Math.LN2,
-    labelStride,
-    entryStart,
-    entryAnswer,
-    entryLabel,
     answerFactor,
+    answerScale,
     answerConstant,
   };
 }
@@ -219,7 +214,7 @@ export class ExactScorer implements Scorer {
   /** The delta of the move `bestMove` last returned, in bits. */
   lastBestDelta = 0;
 
-  private readonly weights: Int32Array;
+  private readonly units: Int32Array;
   private readonly table: Float64Array;
   private readonly lossDivisor: number;
   private readonly answerCount: number;
@@ -237,16 +232,17 @@ export class ExactScorer implements Scorer {
 
   /** Set up for `groupCount` groups; call `load` before anything else. */
   constructor(prepared: PreparedProblem, groupCount: number) {
+    const index = prepared.index;
     this.groupCount = groupCount;
     this.pieceCount = prepared.pieceCount;
-    this.weights = prepared.weights;
+    this.units = prepared.units;
     this.table = prepared.cellTable;
     this.lossDivisor = prepared.lossDivisor;
     this.answerCount = prepared.answerCount;
-    this.labelStride = prepared.labelStride;
-    this.entryStart = prepared.entryStart;
-    this.entryAnswer = prepared.entryAnswer;
-    this.entryLabel = prepared.entryLabel;
+    this.labelStride = index.labelStride;
+    this.entryStart = index.entryStart;
+    this.entryAnswer = index.entryAnswer;
+    this.entryLabel = index.entryLabel;
     this.answerFactor = prepared.answerFactor;
     this.answerConstant = prepared.answerConstant;
     this.labels = new Int8Array(this.pieceCount);
@@ -271,7 +267,7 @@ export class ExactScorer implements Scorer {
     this.groupSizes.fill(0);
     for (let piece = 0; piece < this.pieceCount; piece++) {
       const group = this.labels[piece];
-      const weight = this.weights[piece];
+      const unit = this.units[piece];
       this.groupSizes[group]++;
       for (
         let entry = this.entryStart[piece];
@@ -279,8 +275,8 @@ export class ExactScorer implements Scorer {
         entry++
       ) {
         const row = this.entryAnswer[entry] * this.groupCount + group;
-        this.joint[row * this.labelStride + this.entryLabel[entry]] += weight;
-        this.marginal[row] += weight;
+        this.joint[row * this.labelStride + this.entryLabel[entry]] += unit;
+        this.marginal[row] += unit;
       }
     }
     let total = 0;
@@ -312,7 +308,7 @@ export class ExactScorer implements Scorer {
   moveDelta(piece: number, target: number): number {
     const source = this.labels[piece];
     if (source === target) return 0;
-    const weight = this.weights[piece];
+    const unit = this.units[piece];
     const stride = this.labelStride;
     const groups = this.groupCount;
     const joint = this.joint;
@@ -331,29 +327,29 @@ export class ExactScorer implements Scorer {
       const targetCell = joint[targetRow * stride + labels[entry]];
       const sourceMarginal = marginal[sourceRow];
       const targetMarginal = marginal[targetRow];
-      total +=
-        factors[answer] *
-        (2 *
+      const terms =
+        2 *
           (table[sourceCell] -
-            table[sourceCell - weight] +
+            table[sourceCell - unit] +
             table[targetCell] -
-            table[targetCell + weight]) +
-          table[sourceMarginal - weight] -
-          table[sourceMarginal] +
-          table[targetMarginal + weight] -
-          table[targetMarginal]);
+            table[targetCell + unit]) +
+        table[sourceMarginal - unit] -
+        table[sourceMarginal] +
+        table[targetMarginal + unit] -
+        table[targetMarginal];
+      total += factors[answer] * terms;
     }
     return total / this.lossDivisor;
   }
 
   /**
-   * The move of `piece` that lowers the score most, pricing every target in
-   * one pass. Returns the target, or -1 if no move's delta is below
-   * `threshold` bits, and leaves its delta in `lastBestDelta`.
+   * The move of `piece` that lowers the score most, pricing every target (or
+   * every `allowed` one) in one pass. Returns the target, or -1 if no move's
+   * delta is below `threshold` bits, and leaves its delta in `lastBestDelta`.
    */
-  bestMove(piece: number, threshold: number): number {
+  bestMove(piece: number, threshold: number, allowed?: Uint8Array): number {
     const source = this.labels[piece];
-    const weight = this.weights[piece];
+    const unit = this.units[piece];
     const stride = this.labelStride;
     const groups = this.groupCount;
     const joint = this.joint;
@@ -373,16 +369,16 @@ export class ExactScorer implements Scorer {
       const sourceCell = joint[(rowBase + source) * stride + label];
       const sourceMarginal = marginal[rowBase + source];
       const leaving =
-        2 * (table[sourceCell] - table[sourceCell - weight]) +
-        table[sourceMarginal - weight] -
+        2 * (table[sourceCell] - table[sourceCell - unit]) +
+        table[sourceMarginal - unit] -
         table[sourceMarginal];
       for (let target = 0; target < groups; target++) {
-        if (target === source) continue;
+        if (target === source || (allowed && !allowed[target])) continue;
         const targetCell = joint[(rowBase + target) * stride + label];
         const targetMarginal = marginal[rowBase + target];
         const arriving =
-          2 * (table[targetCell] - table[targetCell + weight]) +
-          table[targetMarginal + weight] -
+          2 * (table[targetCell] - table[targetCell + unit]) +
+          table[targetMarginal + unit] -
           table[targetMarginal];
         deltas[target] += factor * (leaving + arriving);
       }
@@ -390,7 +386,7 @@ export class ExactScorer implements Scorer {
     let bestTarget = -1;
     let bestDelta = threshold;
     for (let target = 0; target < groups; target++) {
-      if (target === source) continue;
+      if (target === source || (allowed && !allowed[target])) continue;
       const delta = deltas[target] / this.lossDivisor;
       if (delta < bestDelta) {
         bestDelta = delta;
@@ -405,7 +401,7 @@ export class ExactScorer implements Scorer {
   move(piece: number, target: number, deltaBits: number): void {
     const source = this.labels[piece];
     if (source === target) return;
-    const weight = this.weights[piece];
+    const unit = this.units[piece];
     const stride = this.labelStride;
     const groups = this.groupCount;
     for (
@@ -417,10 +413,10 @@ export class ExactScorer implements Scorer {
       const label = this.entryLabel[entry];
       const sourceRow = answer * groups + source;
       const targetRow = answer * groups + target;
-      this.joint[sourceRow * stride + label] -= weight;
-      this.joint[targetRow * stride + label] += weight;
-      this.marginal[sourceRow] -= weight;
-      this.marginal[targetRow] += weight;
+      this.joint[sourceRow * stride + label] -= unit;
+      this.joint[targetRow * stride + label] += unit;
+      this.marginal[sourceRow] -= unit;
+      this.marginal[targetRow] += unit;
     }
     this.labels[piece] = target;
     this.groupSizes[source]--;

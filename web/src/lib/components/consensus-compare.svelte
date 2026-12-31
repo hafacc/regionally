@@ -21,7 +21,7 @@
     answers,
     mine,
     test = false,
-    options = defaultOptions(),
+    options = defaultOptions(drawing.kind),
   }: {
     /** What the maps are drawn from. */
     drawing: ResultsDrawing;
@@ -57,7 +57,7 @@
     working = true;
     progress = null;
     const request = {
-      ...defaultRequest(mine.groupCount, forAnalysis(answers)),
+      ...defaultRequest(drawing.kind, mine.groupCount, forAnalysis(answers)),
       ...options,
     };
     compute(request, (latest) => {

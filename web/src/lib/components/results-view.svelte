@@ -41,7 +41,7 @@
     admin = false,
     mine,
     test = null,
-    options = $bindable(defaultOptions()),
+    options = $bindable(defaultOptions(drawing.kind)),
     onready,
   }: {
     /** What the maps are drawn from. */

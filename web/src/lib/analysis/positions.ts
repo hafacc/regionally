@@ -11,8 +11,41 @@ export interface Positions {
 }
 
 /**
+ * `output = S input` for a block of vectors, both laid out
+ * `[piece * block + vector]`, with `S` the fast method's pair summary.
+ */
+export type KernelProduct = (
+  input: Float64Array,
+  output: Float64Array,
+  block: number,
+) => void;
+
+/** `KernelProduct` for a dense, row-major n-by-n matrix, read once per block. */
+export function denseProduct(matrix: Float64Array): KernelProduct {
+  return (input, output, block) => {
+    const count = Math.round(Math.sqrt(matrix.length));
+    const row = new Float64Array(block);
+    for (let piece = 0; piece < count; piece++) {
+      const base = piece * count;
+      row.fill(0);
+      for (let column = 0; column < count; column++) {
+        const value = matrix[base + column];
+        const columnBase = column * block;
+        for (let vector = 0; vector < block; vector++) {
+          row[vector] += value * input[columnBase + vector];
+        }
+      }
+      for (let vector = 0; vector < block; vector++) {
+        output[piece * block + vector] = row[vector];
+      }
+    }
+  };
+}
+
+/**
  * Place pieces so the ones people often group together sit close: a spectral
- * embedding (kernel PCA) of the pair summary's mean matrix.
+ * embedding (kernel PCA) of the pair summary's mean matrix, given as a dense
+ * matrix or as its product with vectors.
  *
  * The summary is a kernel: its entries are inner products of feature vectors
  * that hold, per answer, the piece's group scaled by that group's
@@ -23,11 +56,13 @@ export interface Positions {
  * subspace iteration; deterministic for a given matrix.
  */
 export function spectralPositions(
-  matrix: Float64Array,
+  summary: Float64Array | KernelProduct,
   pieceShares: Float64Array,
   dimensions: number,
   iterations = 20,
 ): Positions {
+  const multiply =
+    summary instanceof Float64Array ? denseProduct(summary) : summary;
   const pieceCount = pieceShares.length;
   const kept = Math.max(1, Math.min(dimensions, pieceCount - 1));
   const block = Math.min(pieceCount, kept + 4);
@@ -41,11 +76,11 @@ export function spectralPositions(
   orthonormalize(vectors, block, pieceCount);
   const product = new Float64Array(block * pieceCount);
   for (let round = 0; round < iterations; round++) {
-    applyKernel(matrix, pieceShares, roots, vectors, product, block);
+    applyKernel(multiply, pieceShares, roots, vectors, product, block);
     vectors = product.slice();
     orthonormalize(vectors, block, pieceCount);
   }
-  applyKernel(matrix, pieceShares, roots, vectors, product, block);
+  applyKernel(multiply, pieceShares, roots, vectors, product, block);
   // Rayleigh-Ritz: the block's own small eigenproblem.
   const small = new Float64Array(block * block);
   for (let row = 0; row < block; row++) {
@@ -82,11 +117,11 @@ export function spectralPositions(
 
 /**
  * `out = K v` for each vector, with `K = D^1/2 C S C^T D^1/2` and `C = I - 1 p^T`
- * centering on the weighted mean; `S` is never centered in place, and is read
- * once for the whole block.
+ * centering on the weighted mean; `S` is never centered in place, and is
+ * applied once for the whole block.
  */
 function applyKernel(
-  matrix: Float64Array,
+  multiply: KernelProduct,
   pieceShares: Float64Array,
   roots: Float64Array,
   vectors: Float64Array,
@@ -111,21 +146,11 @@ function applyKernel(
     }
   }
   const multiplied = new Float64Array(count * block);
+  multiply(centered, multiplied, block);
   const means = new Float64Array(block);
-  const row = new Float64Array(block);
   for (let piece = 0; piece < count; piece++) {
-    const base = piece * count;
-    row.fill(0);
-    for (let column = 0; column < count; column++) {
-      const value = matrix[base + column];
-      const columnBase = column * block;
-      for (let vector = 0; vector < block; vector++) {
-        row[vector] += value * centered[columnBase + vector];
-      }
-    }
     for (let vector = 0; vector < block; vector++) {
-      multiplied[piece * block + vector] = row[vector];
-      means[vector] += pieceShares[piece] * row[vector];
+      means[vector] += pieceShares[piece] * multiplied[piece * block + vector];
     }
   }
   for (let vector = 0; vector < block; vector++) {

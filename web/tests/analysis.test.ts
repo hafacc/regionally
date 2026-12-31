@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { SummaryScorer } from "../src/lib/analysis/cheap";
-import { Engine } from "../src/lib/analysis/engine";
+import { analysisMap, Engine } from "../src/lib/analysis/engine";
 import { seededRandom } from "../src/lib/analysis/random";
+import { loadCountyPlaces } from "../src/lib/analysis/rasterize";
 import {
   MAX_LISTED_WAYS,
   type MethodResult,
@@ -33,6 +34,7 @@ import {
 import { groupTies, MAX_TIE_DISTANCE } from "../src/lib/analysis/ties";
 import { pairDisagreement } from "../src/lib/analysis/vi";
 import {
+  COUNTIES_MAP,
   encodeAssignment,
   type MapInfo,
   pieceWeights,
@@ -296,7 +298,7 @@ describe.each([
       mapId: map.id,
       weightKind: "count",
       weights: pieceWeights(map.pieceIds, "count"),
-      summary: summariesFor(map, answers).count,
+      fast: { kind: "summary", summary: summariesFor(map, answers).count },
       sample: answers,
     });
     const cheap = weighting.cheap(2);
@@ -613,7 +615,7 @@ describe("counting every pair the same", () => {
       mapId: STATES_MAP.id,
       weightKind: "count",
       weights,
-      summary,
+      fast: { kind: "summary", summary },
       sample,
       lossKind: "pairs",
       settings: { restarts: 4, jumps: 4 },
@@ -631,15 +633,15 @@ describe("counting every pair the same", () => {
 
 describe("a test counted several times", () => {
   /** Two camps' answers, and a test cut along a line of its own. */
-  function withTest(copies: number | null, countsAs: number) {
-    const answers = twoCamps(STATES_MAP, 7, 4, seededRandom(21)).map(
+  function withTest(map: MapInfo, copies: number | null, countsAs: number) {
+    const answers = twoCamps(map, 7, 4, seededRandom(21)).map(
       (labels, index) => ({
         id: String(index + 1),
         assignment: encodeAssignment(labels),
       }),
     );
     const assignment = encodeAssignment(
-      Int8Array.from(centroids(STATES_MAP), ([, y]) => (y > 330 ? 1 : 0)),
+      Int8Array.from(centroids(map), ([, y]) => (y > 330 ? 1 : 0)),
     );
     return copies === null
       ? [...answers, { id: "test", assignment, countsAs }]
@@ -652,39 +654,48 @@ describe("a test counted several times", () => {
         ];
   }
 
-  for (const method of ["exact", "cheap"] as const) {
-    it(`gives the splits that many copies give (${method})`, () => {
-      const options = {
-        mapId: "states",
-        weightKind: "area",
-        groupCount: 3,
-        method,
-        groupTies: true,
-      } as const;
-      const counted = new Engine().compute(STATES_MAP, {
-        ...options,
-        answers: withTest(null, 6),
-      });
-      const copied = new Engine().compute(STATES_MAP, {
-        ...options,
-        answers: withTest(6, 1),
-      });
-      expect(counted?.answerCount).toBe(12);
-      expect(copied?.answerCount).toBe(17);
-      expect(counted?.ways.length).toBeGreaterThan(0);
-      expect(counted?.ways.map(({ labels }) => labels)).toEqual(
-        copied?.ways.map(({ labels }) => labels) ?? [],
-      );
-      counted?.ways.forEach(({ loss }, way) => {
-        expect(loss).toBeCloseTo(copied?.ways[way].loss ?? -1, 9);
-      });
-      expect(counted?.ties?.map(({ leader }) => leader)).toEqual(
-        copied?.ties?.map(({ leader }) => leader) ?? [],
-      );
-    }, 120_000);
+  for (const map of [STATES_MAP, COUNTIES_MAP]) {
+    for (const method of ["exact", "cheap"] as const) {
+      for (const lossKind of LOSS_KIND_IDS) {
+        it(`gives the splits that many copies give (${map.id}, ${method}, ${lossKind})`, async () => {
+          const ready = await analysisMap(
+            map.id === "states" ? "states" : "counties",
+            loadCountyPlaces,
+          );
+          const options = {
+            mapId: ready.id,
+            weightKind: "area",
+            groupCount: 3,
+            method,
+            lossKind,
+            groupTies: true,
+          } as const;
+          const counted = new Engine().compute(ready, {
+            ...options,
+            answers: withTest(map, null, 6),
+          });
+          const copied = new Engine().compute(ready, {
+            ...options,
+            answers: withTest(map, 6, 1),
+          });
+          expect(counted?.answerCount).toBe(12);
+          expect(copied?.answerCount).toBe(17);
+          expect(counted?.ways.length).toBeGreaterThan(0);
+          expect(counted?.ways.map(({ labels }) => labels)).toEqual(
+            copied?.ways.map(({ labels }) => labels) ?? [],
+          );
+          counted?.ways.forEach(({ loss }, way) => {
+            expect(loss).toBeCloseTo(copied?.ways[way].loss ?? -1, 9);
+          });
+          expect(counted?.ties?.map(({ leader }) => leader)).toEqual(
+            copied?.ties?.map(({ leader }) => leader) ?? [],
+          );
+        }, 120_000);
+      }
+    }
   }
 
-  it("keeps its share of the whole when only some answers are read", () => {
+  it("keeps its share of the whole when only some answers are read", async () => {
     expect(countInSample(100, 1023, 1023)).toBe(100);
     expect(countInSample(100, 1023, 4092)).toBe(25);
     expect(countInSample(10, 0, 0)).toBe(10);
@@ -699,11 +710,12 @@ describe("a test counted several times", () => {
       id: String(index + 1),
       assignment: encodeAssignment(labels),
     }));
+    const map = await analysisMap("states", loadCountyPlaces);
     for (const [countsAs, expected] of [
       [1000, labels],
       [2000, test],
     ] as const) {
-      const result = new Engine().compute(STATES_MAP, {
+      const result = new Engine().compute(map, {
         mapId: "states",
         weightKind: "count",
         groupCount: 2,
@@ -719,4 +731,43 @@ describe("a test counted several times", () => {
       );
     }
   });
+
+  it("shows the state a county test splits once it counts enough", async () => {
+    // Every answer moves whole states; the test cuts Texas and more in two.
+    const states = centroids(STATES_MAP);
+    const stateOf = COUNTIES_MAP.pieceIds.map((fips) =>
+      STATES_MAP.pieceIds.indexOf(
+        fips.startsWith("11") ? "24" : fips.slice(0, 2),
+      ),
+    );
+    const answers = Array.from({ length: 12 }, (_, index) => ({
+      id: String(index + 1),
+      assignment: encodeAssignment(
+        Int8Array.from(stateOf, (state) =>
+          states[state][0] < 460 + 10 * index ? 0 : 1,
+        ),
+      ),
+    }));
+    const assignment = encodeAssignment(
+      Int8Array.from(centroids(COUNTIES_MAP), ([, y]) => (y < 400 ? 0 : 1)),
+    );
+    const map = await analysisMap("counties", loadCountyPlaces);
+    const texasColors = (countsAs: number) => {
+      const result = new Engine().compute(map, {
+        mapId: "counties",
+        weightKind: "area",
+        groupCount: 2,
+        method: "exact",
+        nearbyMoves: true,
+        answers: [...answers, { id: "test", assignment, countsAs }],
+      });
+      return new Set(
+        COUNTIES_MAP.pieceIds.flatMap((fips, county) =>
+          fips.startsWith("48") ? [result?.ways[0].labels[county]] : [],
+        ),
+      ).size;
+    };
+    expect(texasColors(1)).toBe(1);
+    expect(texasColors(50)).toBe(2);
+  }, 120_000);
 });

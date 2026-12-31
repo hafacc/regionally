@@ -45,7 +45,7 @@
   $effect.pre(() => {
     test = readTest(account.uid, "states");
   });
-  let options = $state(defaultOptions());
+  let options = $state(defaultOptions("states"));
 
   function mapFailed(error: unknown): void {
     console.warn("atlas", error);
