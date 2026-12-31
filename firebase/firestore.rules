@@ -266,5 +266,13 @@ service cloud.firestore {
     match /variants/{v}/voters/{key} {
       allow get: if openMap(v) && signedIn() && key == myKey(v) && hasVoted(v);
     }
+
+    // Each map's consensus for k regions, `variants/{map}/consensus/{k}`,
+    // the states' too: worked out once a day by the `dailyConsensus`
+    // function in `functions/`, which writes it through the Admin SDK. Read
+    // by whoever may read that map's answers; no client writes it.
+    match /variants/{v}/consensus/{k} {
+      allow get: if (v == 'states' || openMap(v)) && (hasVoted(v) || isAdmin());
+    }
   }
 }

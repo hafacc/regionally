@@ -1,3 +1,4 @@
+import type { MapReport, StoredConsensus } from "./consensus";
 import { COUNTIES_MAP, MAX_COLORS, MIN_COLORS, STATES_MAP } from "./maps";
 import { decodePoints } from "./points";
 import type { Variant, VariantId } from "./variants";
@@ -71,12 +72,37 @@ export interface Backend {
    * answers given before sharing existed (`own/{uid}`); null for the rest.
    */
   ownAnswer(account: Account): Promise<StoredAnswer | null>;
+  /**
+   * The consensus the daily run stored for a variant and number of
+   * regions, or null when there is none or it can't be read; readable by
+   * whoever may read the variant's answers.
+   */
+  storedConsensus(
+    variant: Variant,
+    groupCount: number,
+  ): Promise<StoredConsensus | null>;
+  /**
+   * Run the daily consensus run now, for admins only, where there is a
+   * server to run it: every map whose answers changed, or every map with
+   * `force`. Resolves once it is done, with what it did with each.
+   */
+  refreshConsensus?(force: boolean): Promise<MapReport[]>;
 }
 
 /** Throw if nobody may answer a variant yet, admins included. */
 export function requireAnswerable(variant: Variant): void {
   if (variant.adminOnly) {
     throw new Error(`the ${variant.id} map takes no answers yet`);
+  }
+}
+
+/** How many pieces a stored consensus of a variant paints: none for the points. */
+export function storedPieceCount(variant: Variant): number | undefined {
+  if (variant.id === "points") {
+    return undefined;
+  } else {
+    return (variant.id === "states" ? STATES_MAP : COUNTIES_MAP).pieceIds
+      .length;
   }
 }
 

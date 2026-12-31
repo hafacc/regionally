@@ -18,10 +18,16 @@ import {
   answersInRecords,
   encodeRecord,
   requireAnswerable,
+  storedPieceCount,
   utcDay,
   voterKey,
 } from "./backend";
-import { auth, db, errorCode } from "./firebase";
+import {
+  consensusPath,
+  type MapReport,
+  readStoredConsensus,
+} from "./consensus";
+import { auth, callFunction, db, errorCode, usingEmulators } from "./firebase";
 import { STATES_VARIANT, type Variant, type VariantId } from "./variants";
 
 /**
@@ -154,6 +160,11 @@ export async function readAnswers(
  * their account in `own/{uid}`, `{ record }`, readable only by that account
  * and written only by `scripts/restore-own-answers.ts`.
  *
+ * Each variant's consensus for k regions, worked out once a day by the
+ * `dailyConsensus` function in `functions/`, is in
+ * `variants/{id}/consensus/{k}`, the states' too, as `StoredConsensus`:
+ * readable by whoever may read the variant's answers, written by no client.
+ *
  * Admins carry an `admin: true` custom claim, set with
  * `scripts/set-admin.ts`.
  */
@@ -212,8 +223,37 @@ export function firestoreBackend(): Backend {
       ]);
       return answer ?? null;
     },
+    async storedConsensus(variant: Variant, groupCount: number) {
+      try {
+        const snapshot = await getDoc(
+          doc(db(), consensusPath(variant.id, groupCount)),
+        );
+        return readStoredConsensus(
+          snapshot.data(),
+          groupCount,
+          storedPieceCount(variant),
+        );
+      } catch (error) {
+        console.warn("stored consensus", error);
+        return null;
+      }
+    },
+    // The emulators run no functions.
+    refreshConsensus: usingEmulators()
+      ? undefined
+      : async (force: boolean) => {
+          const { reports } = await callFunction<{ reports: MapReport[] }>(
+            "refreshConsensusNow",
+            { force },
+            REFRESH_TIMEOUT,
+          );
+          return reports;
+        },
   };
 }
+
+/** How long to wait for the consensus run by hand: its own timeout, an hour. */
+const REFRESH_TIMEOUT = 60 * 60 * 1000;
 
 /** How many times a vote is tried while others' votes keep taking its number. */
 const VOTE_ATTEMPTS = 12;

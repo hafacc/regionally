@@ -1,5 +1,11 @@
 import type { Account, Backend, StoredAnswer } from "./backend";
-import { decodeRecord, requireAnswerable, utcDay } from "./backend";
+import {
+  decodeRecord,
+  requireAnswerable,
+  storedPieceCount,
+  utcDay,
+} from "./backend";
+import { readStoredConsensus } from "./consensus";
 import type { Variant } from "./variants";
 
 /** The one pretend account's uid. */
@@ -20,6 +26,15 @@ export const LOCAL_KEYS = {
   /** The pretend account's states answer as a record, as `own/{uid}` keeps one; set by hand or by a test. */
   own: "regionally:local:own",
 } as const;
+
+/**
+ * Where a variant's stored consensus for a number of regions is kept, as a
+ * `StoredConsensus` in JSON, `computedAt` in milliseconds; set by hand or by
+ * a test, since nothing here runs the daily run.
+ */
+export function consensusKey(variant: Variant, groupCount: number): string {
+  return `regionally:local:${variant.id}:consensus:${groupCount}`;
+}
 
 /**
  * Where a variant's answers or voters are kept: the states' keys as before
@@ -124,6 +139,19 @@ export function localBackend(): Backend {
     },
     async ownAnswer() {
       return decodeRecord(localStorage.getItem(LOCAL_KEYS.own) ?? "");
+    },
+    async storedConsensus(variant, groupCount) {
+      try {
+        return readStoredConsensus(
+          JSON.parse(
+            localStorage.getItem(consensusKey(variant, groupCount)) ?? "null",
+          ),
+          groupCount,
+          storedPieceCount(variant),
+        );
+      } catch {
+        return null;
+      }
     },
   };
 }

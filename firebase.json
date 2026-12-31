@@ -3,6 +3,20 @@
     "rules": "firebase/firestore.rules",
     "indexes": "firebase/firestore.indexes.json"
   },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", "src", "scripts", "*.log", "bun.lock", "local.js", "measure.js"],
+      "predeploy": [
+        "bun install --cwd \"$RESOURCE_DIR\" --frozen-lockfile",
+        "bun install --cwd \"$RESOURCE_DIR/../web\" --frozen-lockfile",
+        "bun run --cwd \"$RESOURCE_DIR\" lint",
+        "bun run --cwd \"$RESOURCE_DIR\" build"
+      ]
+    }
+  ],
   "emulators": {
     "firestore": {
       "port": 8080

@@ -8,9 +8,12 @@
     forAnalysis,
     type ResultsAnswer,
     type ResultsOptions,
+    waysResult,
   } from "../consensus";
   import { COUNTIES_MAP, STATES_MAP } from "../maps";
   import { type Comparison, compareMaps, type PaintedMap } from "../share";
+  import { storedResult } from "../stored-results";
+  import { STATES_VARIANT } from "../variants";
   import CompareCard from "./compare-card.svelte";
   import MapImage from "./map-image.svelte";
   import type { ResultsDrawing } from "./results-view.svelte";
@@ -56,7 +59,9 @@
   let working = $state(true);
   let progress = $state.raw<Progress | null>(null);
 
-  // The same request the results open on, so the worker works it out once.
+  // The daily run's stored result when there is one for these answers,
+  // otherwise the same request the results open on, so the worker works it
+  // out once.
   $effect(() => {
     let live = true;
     working = true;
@@ -65,9 +70,17 @@
       ...defaultRequest(drawing.kind, mine.groupCount, forAnalysis(answers)),
       ...options,
     };
-    compute(request, (latest) => {
-      if (live) progress = latest;
-    })
+    (test
+      ? Promise.resolve(null)
+      : storedResult(STATES_VARIANT, mine.groupCount)
+    )
+      .then((stored) =>
+        stored?.kind === "ways"
+          ? waysResult(stored)
+          : compute(request, (latest) => {
+              if (live) progress = latest;
+            }),
+      )
       .then((result) => {
         if (!live) return;
         const best = result?.ways[0];

@@ -24,6 +24,8 @@
     forAnalysis,
     type ResultsAnswer,
     type ResultsOptions,
+    updatedOn,
+    waysResult,
   } from "../consensus";
   import {
     COUNTIES_MAP,
@@ -36,6 +38,8 @@
   import { groupFill } from "../palette";
   import type { PaintedMap } from "../share";
   import type { TestAnswer } from "../state-answers";
+  import { storedResult } from "../stored-results";
+  import { STATES_VARIANT } from "../variants";
   import Button from "./button.svelte";
   import Card from "./card.svelte";
   import MapImage from "./map-image.svelte";
@@ -59,7 +63,7 @@
     admin?: boolean;
     /** The viewer's own map, when this device kept it: opens on its number of regions, in its colors. */
     mine?: PaintedMap | null;
-    /** The admin's test among the answers. */
+    /** The admin's test among the answers, which the daily run knows nothing of. */
     test?: TestAnswer | null;
     /** How the results are worked out. */
     options?: ResultsOptions;
@@ -104,6 +108,8 @@
   let resultGroupCount = $state(0);
   // The test `result` counts, which trails `test` too.
   let resultTest = $state.raw<TestAnswer | null>(null);
+  // When the daily run stored `result`; null when this browser worked it out.
+  let updated = $state<number | null>(null);
   let working = $state(true);
   let progress = $state.raw<Progress | null>(null);
   // Opens on the viewer's number of regions; after that it's theirs to pick.
@@ -119,8 +125,11 @@
     if (groupCount > mostColors) groupCount = Math.max(MIN_COLORS, mostColors);
   });
 
-  // Everything is worked out in the analysis worker, which keeps what it
-  // has built between requests; only the latest request's answer is shown.
+  // The states' own answers with every option at its default show the daily
+  // run's stored result. Anything else, or before the first run, is worked
+  // out in the
+  // analysis worker, which keeps what it has built between requests; only
+  // the latest request's answer is shown.
   $effect(() => {
     const request = {
       mapId: drawing.kind,
@@ -140,16 +149,33 @@
       onready?.();
       return;
     }
-    compute(request, (latest) => {
-      if (live) progress = latest;
-    })
-      .then((computed) => {
-        if (!live) return;
-        result = computed;
+    const defaults = defaultOptions("states");
+    const daily =
+      states &&
+      !test &&
+      !request.groupTies &&
+      request.weightKind === defaults.weightKind &&
+      request.method === defaults.method &&
+      request.lossKind === defaults.lossKind;
+    const work = async () => {
+      const stored = daily
+        ? await storedResult(STATES_VARIANT, request.groupCount)
+        : null;
+      const next =
+        stored?.kind === "ways"
+          ? waysResult(stored)
+          : await compute(request, (latest) => {
+              if (live) progress = latest;
+            });
+      if (live) {
+        result = next;
+        updated = stored?.kind === "ways" ? stored.computedAt : null;
         resultGroupCount = request.groupCount;
         resultTest = asked;
         selected = 0;
-      })
+      }
+    };
+    work()
       .catch((error) => {
         console.warn("results", error);
         if (live) {
@@ -313,7 +339,10 @@
               {shownName}
             </h2>
             <p class="text-sm text-muted" data-testid="answer-count">
-              From {countAnswers(result.answerCount, resultTest)}
+              {updated === null
+                ? "From"
+                : `Updated ${updatedOn(updated)}, from`}
+              {countAnswers(result.answerCount, resultTest)}
             </p>
           </div>
           <div
