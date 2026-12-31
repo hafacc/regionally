@@ -6,7 +6,12 @@ import {
 } from "../maps";
 import type { Report } from "./progress";
 import { type Method, type MethodResult, Weighting } from "./run";
-import { answerHash, type SampleEntry, updateSample } from "./sample";
+import {
+  answerHash,
+  countInSample,
+  type SampleEntry,
+  updateSample,
+} from "./sample";
 import { emptySummary, foldAnswers, type PairSummary, shares } from "./summary";
 import { groupTies, type TieGroup } from "./ties";
 
@@ -16,6 +21,11 @@ export interface WorkerAnswer {
   id: string;
   /** One digit per piece. */
   assignment: string;
+  /**
+   * For an admin's test: how many answers it counts as. It is always read,
+   * whatever the sample, and keeps its share of the whole there.
+   */
+  countsAs?: number;
 }
 
 /** What the page asks the worker to work out. */
@@ -52,6 +62,8 @@ export interface ComputedResult extends MethodResult {
 interface MapState {
   map: MapInfo;
   answers: Map<string, Int8Array>;
+  // What each admin's test among them counts as.
+  counts: Map<string, number>;
   sample: SampleEntry[];
   summaries: Map<WeightKind, { summary: PairSummary; folded: Set<string> }>;
   weightings: Map<WeightKind, Weighting>;
@@ -69,13 +81,21 @@ export class Engine {
   /** Bring a map's state up to the saved answers. */
   private sync(map: MapInfo, answers: readonly WorkerAnswer[]): MapState {
     let state = this.states.get(map.id);
-    const incoming = new Set(answers.map((answer) => answer.id));
-    // A deleted answer means rebuilding, since a summary can't take an answer
-    // back out exactly.
-    if (!state || [...state.answers.keys()].some((id) => !incoming.has(id))) {
+    const incoming = new Map(
+      answers.map((answer) => [answer.id, answer.countsAs]),
+    );
+    // A deleted or differently counted answer means rebuilding, since a summary can't take an
+    // answer back out exactly.
+    if (
+      !state ||
+      [...state.answers.keys()].some(
+        (id) => !incoming.has(id) || incoming.get(id) !== state?.counts.get(id),
+      )
+    ) {
       state = {
         map,
         answers: new Map(),
+        counts: new Map(),
         sample: [],
         summaries: new Map(),
         weightings: new Map(),
@@ -87,7 +107,13 @@ export class Engine {
     for (const answer of answers) {
       if (state.answers.has(answer.id)) continue;
       state.answers.set(answer.id, decodeAssignment(answer.assignment));
-      added.push({ id: answer.id, hash: answerHash(answer.id, map.id) });
+      if (answer.countsAs !== undefined)
+        state.counts.set(answer.id, answer.countsAs);
+      added.push({
+        id: answer.id,
+        hash:
+          answer.countsAs === undefined ? answerHash(answer.id, map.id) : -1,
+      });
     }
     if (added.length > 0) {
       state.sample = updateSample(state.sample, added);
@@ -110,7 +136,9 @@ export class Engine {
       foldAnswers(
         [kept.summary],
         [shares(pieceWeights(pieceIds, weightKind))],
-        fresh.map(([, labels]) => labels),
+        fresh.flatMap(([id, labels]) =>
+          Array.from({ length: state.counts.get(id) ?? 1 }, () => labels),
+        ),
       );
       for (const [id] of fresh) kept.folded.add(id);
     }
@@ -129,13 +157,28 @@ export class Engine {
       const sample = state.sample.map(
         (entry) => state.answers.get(entry.id) as Int8Array,
       );
-      weighting = new Weighting(
-        map.id,
+      const tests = state.counts.size;
+      const sampleCounts =
+        tests > 0
+          ? state.sample.map(({ id }) => {
+              const countsAs = state.counts.get(id);
+              return countsAs === undefined
+                ? 1
+                : countInSample(
+                    countsAs,
+                    sample.length - tests,
+                    state.answers.size - tests,
+                  );
+            })
+          : undefined;
+      weighting = new Weighting({
+        mapId: map.id,
         weightKind,
-        pieceWeights(map.pieceIds, weightKind),
-        this.summaryFor(state, weightKind),
+        weights: pieceWeights(map.pieceIds, weightKind),
+        summary: this.summaryFor(state, weightKind),
         sample,
-      );
+        sampleCounts,
+      });
       state.weightings.set(weightKind, weighting);
     }
     return weighting;
@@ -194,6 +237,7 @@ export class Engine {
         weighting.sample,
         weighting.weights,
         request.groupCount,
+        weighting.sampleCounts,
       );
     }
     return {

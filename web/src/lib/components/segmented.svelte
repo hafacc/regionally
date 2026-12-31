@@ -1,10 +1,12 @@
 <script lang="ts" generics="Value extends string | number">
   /** Where a choice is, which sets its label and how it gives way on a phone. */
-  type Place = "page" | "tools";
+  type Place = "page" | "tools" | "regions";
 
   /**
    * Classes by place. On the page it keeps its size. Among a painter's tools
-   * its label is only read aloud.
+   * its label is only read aloud. A painter's number of regions fills a line
+   * of its own on an upright phone, and two short rows in the rail of one on
+   * its side.
    */
   const PLACES: Record<
     Place,
@@ -22,6 +24,13 @@
       row: "flex short:flex-1",
       option:
         "h-8 min-w-8 px-3 upright:px-2.5 short:h-full short:min-w-0 short:flex-1 short:px-0",
+    },
+    regions: {
+      set: "shrink-0 items-center gap-2 upright:order-last upright:w-full short:min-h-0 short:w-32 short:shrink short:flex-col short:items-stretch short:gap-0.5",
+      label: "text-sm short:text-xs",
+      row: "flex upright:flex-1 short:grid short:min-h-0 short:auto-rows-[minmax(1.625rem,2.25rem)] short:grid-cols-3 short:rounded-2xl",
+      option:
+        "h-8 min-w-8 px-3 upright:h-9 upright:flex-1 upright:px-0 short:h-full short:min-w-0 short:px-0",
     },
   };
 

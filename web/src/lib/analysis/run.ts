@@ -56,16 +56,23 @@ export function partSeed(...parts: (string | number)[]): number {
   return hash53(parts.join("/")) % 4294967296;
 }
 
-/** Answers counted once each with their multiplicity. */
-function deduplicated(sample: readonly Int8Array[]): ProblemAnswer[] {
+/**
+ * Answers counted once each, with how many copies of each there were, or
+ * with `counts`, what they count as together.
+ */
+function deduplicated(
+  sample: readonly Int8Array[],
+  counts?: readonly number[],
+): ProblemAnswer[] {
   const byKey = new Map<string, ProblemAnswer>();
-  for (const labels of sample) {
+  for (const [index, labels] of sample.entries()) {
+    const count = counts?.[index] ?? 1;
     const key = labels.join("");
     const existing = byKey.get(key);
     if (existing) {
-      existing.multiplicity++;
+      existing.multiplicity += count;
     } else {
-      byKey.set(key, { labels, multiplicity: 1 });
+      byKey.set(key, { labels, multiplicity: count });
     }
   }
   return [...byKey.values()];
@@ -100,12 +107,40 @@ export function positionsFor(
   return { matrix, pieceShares, positions };
 }
 
+/** What a `Weighting` is built from. */
+export interface WeightingInput {
+  /** Map id, which seeds the random numbers. */
+  mapId: string;
+  /** Which weighting. */
+  weightKind: WeightKind;
+  /** Weight per piece. */
+  weights: Float64Array;
+  /** The pair summary of every answer. */
+  summary: PairSummary;
+  /** The exact method's answers: the hashed sample, lowest hash first. */
+  sample: readonly Int8Array[];
+  /** How many answers each of the sample counts as; one each by default. */
+  sampleCounts?: readonly number[];
+  /** Search effort; defaults to `defaultSearchSettings`. */
+  settings?: Partial<SearchSettings>;
+}
+
 /**
  * One weighting of one map, ready to search: its summary's mean matrix and
  * positions, and the hashed sample. The exact method's indexed answers are
  * worked out the first time they are needed.
  */
 export class Weighting {
+  /** Map id, which seeds the random numbers. */
+  readonly mapId: string;
+  /** Which weighting. */
+  readonly weightKind: WeightKind;
+  /** Weight per piece. */
+  readonly weights: Float64Array;
+  /** The exact method's answers: the hashed sample, lowest hash first. */
+  readonly sample: readonly Int8Array[];
+  /** How many answers each of the sample counts as; one each when absent. */
+  readonly sampleCounts: readonly number[] | undefined;
   /** The summary's mean matrix. */
   readonly matrix: Float64Array;
   /** Each piece's share of the map's weight. */
@@ -117,23 +152,17 @@ export class Weighting {
   private prepared: PreparedProblem | null = null;
 
   /** Build the matrix and positions from a weighting's summary. */
-  constructor(
-    /** Map id, which seeds the random numbers. */
-    readonly mapId: string,
-    /** Which weighting. */
-    readonly weightKind: WeightKind,
-    /** Weight per piece. */
-    readonly weights: Float64Array,
-    summary: PairSummary,
-    /** The exact method's answers: the hashed sample, lowest hash first. */
-    readonly sample: readonly Int8Array[],
-    settings: Partial<SearchSettings> = {},
-  ) {
-    const built = positionsFor(summary, weights);
+  constructor(input: WeightingInput) {
+    this.mapId = input.mapId;
+    this.weightKind = input.weightKind;
+    this.weights = input.weights;
+    this.sample = input.sample;
+    this.sampleCounts = input.sampleCounts;
+    const built = positionsFor(input.summary, input.weights);
     this.matrix = built.matrix;
     this.pieceShares = built.pieceShares;
     this.positions = built.positions;
-    this.settings = { ...defaultSearchSettings(), ...settings };
+    this.settings = { ...defaultSearchSettings(), ...input.settings };
   }
 
   /** The starts and jumps `cheap` tries. */
@@ -151,7 +180,7 @@ export class Weighting {
   problem(): PreparedProblem {
     this.prepared ??= prepareProblem({
       weights: this.weights,
-      answers: deduplicated(this.sample),
+      answers: deduplicated(this.sample, this.sampleCounts),
     });
     return this.prepared;
   }

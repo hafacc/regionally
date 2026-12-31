@@ -2,8 +2,13 @@
   import { compute } from "../analysis/client";
   import type { Progress } from "../analysis/progress";
   import { shapesFor } from "../atlas";
-  import type { StoredAnswer } from "../backend";
-  import { defaultRequest, forAnalysis } from "../consensus";
+  import {
+    defaultOptions,
+    defaultRequest,
+    forAnalysis,
+    type ResultsAnswer,
+    type ResultsOptions,
+  } from "../consensus";
   import { STATES_MAP } from "../maps";
   import { type Comparison, compareMaps, type PaintedMap } from "../share";
   import CompareCard from "./compare-card.svelte";
@@ -15,13 +20,19 @@
     drawing,
     answers,
     mine,
+    test = false,
+    options = defaultOptions(),
   }: {
     /** What the maps are drawn from. */
     drawing: ResultsDrawing;
     /** Every answer. */
-    answers: readonly StoredAnswer[];
+    answers: readonly ResultsAnswer[];
     /** The viewer's own map. */
     mine: PaintedMap;
+    /** Whether the viewer's map is an admin's test, one of the answers but not to share. */
+    test?: boolean;
+    /** How the consensus is worked out. */
+    options?: ResultsOptions;
   } = $props();
 
   // The state pointed at, on both maps.
@@ -45,7 +56,10 @@
     let live = true;
     working = true;
     progress = null;
-    const request = defaultRequest(mine.groupCount, forAnalysis(answers));
+    const request = {
+      ...defaultRequest(mine.groupCount, forAnalysis(answers)),
+      ...options,
+    };
     compute(request, (latest) => {
       if (live) progress = latest;
     })
@@ -75,6 +89,14 @@
       ? new Intl.ListFormat("en-US").format(differing)
       : `${differing.slice(0, MAX_NAMED).join(", ")} and ${differing.length - MAX_NAMED} more`;
   });
+  const matches = $derived(
+    `${test ? "Your test matches the consensus" : "Your map matches the consensus"} on all ${total} states.`,
+  );
+  const agrees = $derived(
+    test
+      ? "Your test agrees with the consensus on"
+      : "Your map agrees with the consensus on",
+  );
   const share = $derived(`${consensus?.agree ?? 0} of ${total}`);
   const consensusCaption = $derived(
     `The consensus ${mine.groupCount} regions, in your colors`,
@@ -101,8 +123,10 @@
 {/snippet}
 
 <CompareCard
-  title="Your map next to the consensus"
-  mineCaption="Your {mine.groupCount} regions"
+  title={test
+    ? "Your test next to the consensus"
+    : "Your map next to the consensus"}
+  mineCaption={test ? "Your test" : `Your ${mine.groupCount} regions`}
   otherCaption={consensusCaption}
   mine={mineMap}
   other={consensus ? consensusMap : consensus}
@@ -116,9 +140,9 @@
     >
       <p data-testid="agreement">
         {#if consensus.differing.length === 0}
-          Your map matches the consensus on all {total} states.
+          {matches}
         {:else}
-          Your map agrees with the consensus on <strong>{share}</strong> states.
+          {agrees} <strong>{share}</strong> states.
         {/if}
       </p>
       {#if consensus.differing.length > 0}
@@ -126,7 +150,7 @@
       {/if}
     </div>
   {/if}
-  {#if consensus !== undefined}
+  {#if consensus !== undefined && !test}
     <ShareButton {mine} />
   {/if}
 </CompareCard>

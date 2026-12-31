@@ -12,8 +12,13 @@
   import type { Progress } from "../analysis/progress";
   import { alignTo } from "../analysis/search";
   import { shapesFor } from "../atlas";
-  import type { StoredAnswer } from "../backend";
-  import { defaultOptions, forAnalysis } from "../consensus";
+  import {
+    countAnswers,
+    defaultOptions,
+    forAnalysis,
+    type ResultsAnswer,
+    type ResultsOptions,
+  } from "../consensus";
   import {
     MAX_COLORS,
     MIN_COLORS,
@@ -23,6 +28,7 @@
   } from "../maps";
   import { groupFill } from "../palette";
   import type { PaintedMap } from "../share";
+  import type { TestAnswer } from "../state-answers";
   import Button from "./button.svelte";
   import Card from "./card.svelte";
   import MapImage from "./map-image.svelte";
@@ -34,16 +40,22 @@
     answers,
     admin = false,
     mine,
+    test = null,
+    options = $bindable(defaultOptions()),
     onready,
   }: {
     /** What the maps are drawn from. */
     drawing: ResultsDrawing;
     /** Every answer. */
-    answers: readonly StoredAnswer[];
+    answers: readonly ResultsAnswer[];
     /** Whether to offer the options. */
     admin?: boolean;
     /** The viewer's own map, when this device kept it: opens on its number of regions, in its colors. */
     mine?: PaintedMap | null;
+    /** The admin's test among the answers. */
+    test?: TestAnswer | null;
+    /** How the results are worked out. */
+    options?: ResultsOptions;
     /** Called once its first content is drawn, or has failed to load. */
     onready?: () => void;
   } = $props();
@@ -73,11 +85,12 @@
   // The number of regions `result` is for, which trails `groupCount` while
   // a new one is worked out.
   let resultGroupCount = $state(0);
+  // The test `result` counts, which trails `test` too.
+  let resultTest = $state.raw<TestAnswer | null>(null);
   let working = $state(true);
   let progress = $state.raw<Progress | null>(null);
   // Opens on the viewer's number of regions; after that it's theirs to pick.
   let groupCount = $state(untrack(() => mine?.groupCount) ?? 4);
-  let options = $state(defaultOptions());
   // Admins only: list near-identical splits apart, or each with its best.
   let nearIdentical = $state<"apart" | "grouped">("apart");
   // Index of the way shown on the big map; the best when results arrive.
@@ -99,6 +112,7 @@
       groupTies: nearIdentical === "grouped",
       ...options,
     };
+    const asked = test;
     let live = true;
     working = true;
     progress = null;
@@ -116,6 +130,7 @@
         if (!live) return;
         result = computed;
         resultGroupCount = request.groupCount;
+        resultTest = asked;
         selected = 0;
       })
       .catch((error) => {
@@ -256,8 +271,7 @@
               {shownName}
             </h2>
             <p class="text-sm text-muted" data-testid="answer-count">
-              From {result.answerCount.toLocaleString("en-US")}
-              {result.answerCount === 1 ? "answer" : "answers"}
+              From {countAnswers(result.answerCount, resultTest)}
             </p>
           </div>
           <div

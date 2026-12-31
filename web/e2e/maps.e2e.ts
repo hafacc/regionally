@@ -1,10 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import {
-  GOOGLE_ID_KEY,
-  googleIdDealt,
-  openAdmin,
-  seedStates,
-} from "./accounts.ts";
+import { openAdmin, paintTest, seedStates } from "./accounts.ts";
 import { COLORADO, GULF, placeOn } from "./shared-map.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
@@ -17,18 +12,15 @@ const EDGES = [
   ["Florida", 795, 520],
 ] as const;
 
-/** Sign in as an admin with other people's answers. */
+/** Sign in as an admin with other people's answers and a test. */
 async function seedTests(page: Page): Promise<void> {
-  await page.goto("/");
-  await page.evaluate(
-    ([idKey, googleId]) => {
-      localStorage.setItem(idKey, googleId);
-      localStorage.setItem("regionally:local:admins", '["local-user"]');
-    },
-    [GOOGLE_ID_KEY, googleIdDealt(2)],
-  );
-  await page.getByRole("button", { name: "Sign in with Google" }).click();
+  await paintTest(page, 2);
   await seedStates(page);
+  await page.evaluate(
+    (states) =>
+      localStorage.setItem("regionally:test:local-user:states", states),
+    `2-${"0".repeat(25)}${"1".repeat(25)}`,
+  );
   await page.reload();
 }
 
@@ -148,21 +140,21 @@ test("the results' maps are pictures that name what's pointed at", async ({
   await seedTests(page);
   await openAdmin(page);
   const sizes = await pictureSizes(page);
-  // The best split, then the ways to pick from.
-  expect(sizes[0]).toBe(LARGE);
-  expect(sizes.length).toBeGreaterThan(2);
-  expect(new Set(sizes.slice(1))).toEqual(new Set([SMALL]));
+  // The test and the consensus beside it, the best split, then the ways to pick from.
+  expect(sizes.slice(0, 3)).toEqual([LARGE, LARGE, LARGE]);
+  expect(sizes.length).toBeGreaterThan(4);
+  expect(new Set(sizes.slice(3))).toEqual(new Set([SMALL]));
   const pictures = page.locator("[data-map-image] img");
   const names = page.getByTestId("named");
-  await page.mouse.move(...(await placeOn(pictures.first(), ...COLORADO)));
-  await expect(names).toHaveText([/Colorado/]);
+  await page.mouse.move(...(await placeOn(pictures.nth(1), ...COLORADO)));
+  await expect(names).toHaveText([/Colorado/, /Colorado/]);
   await page.screenshot({ path: `${SCREENSHOTS}/maps-named.png` });
-  await page.mouse.move(...(await placeOn(pictures.first(), ...GULF)));
+  await page.mouse.move(...(await placeOn(pictures.nth(2), ...GULF)));
   await expect(names).toHaveCount(0);
   for (const [state, x, y] of EDGES) {
-    await page.mouse.move(...(await placeOn(pictures.first(), x, y)));
+    await page.mouse.move(...(await placeOn(pictures.nth(2), x, y)));
     await expect(names).toHaveText([new RegExp(state)]);
-    await checkName(page, pictures.first());
+    await checkName(page, pictures.nth(2));
   }
 
   // A small map names on hover and still picks its split when clicked.
@@ -217,7 +209,8 @@ test("grouped splits are numbered in order, as their titles say", async ({
 test("the splash lifts for the progress bar when the work is slow", async ({
   page,
 }) => {
-  await seedTests(page);
+  await paintTest(page, 2);
+  await seedStates(page);
   await page.evaluate(() => {
     localStorage.setItem("regionally:local:admins", "[]");
     localStorage.setItem("regionally:local:voters", '["local-user"]');
@@ -348,7 +341,7 @@ test("the splits' cards are the color of their pictures", async ({ page }) => {
 test("near-identical splits are titled as the split they are versions of", async ({
   page,
 }) => {
-  await seedTests(page);
+  await paintTest(page, 2);
   // Two answers a state apart, so either is as close to both.
   await page.evaluate(() => {
     const answers = [25, 24].map((first, index) => ({

@@ -102,13 +102,13 @@ for (const count of counts.length > 0 ? counts : [64, 256, 1024]) {
     const weighting = timed(
       "positions",
       () =>
-        new Weighting(
-          map.id,
+        new Weighting({
+          mapId: map.id,
           weightKind,
-          weights[weightKind],
-          summaries[weightKind],
+          weights: weights[weightKind],
+          summary: summaries[weightKind],
           sample,
-        ),
+        }),
     );
     for (const groupCount of groupCounts) {
       const { ways } = timed("cheap", () => weighting.cheap(groupCount));

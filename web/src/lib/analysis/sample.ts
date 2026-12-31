@@ -25,11 +25,23 @@ export function answerHash(id: string, mapId: string): number {
   return hash53(id + mapId);
 }
 
+/**
+ * What an admin's test, asked to count as `countsAs` answers, counts as next
+ * to the `read` of the `others` in a sample: the same share of the whole.
+ */
+export function countInSample(
+  countsAs: number,
+  read: number,
+  others: number,
+): number {
+  return others > 0 ? (countsAs * read) / others : countsAs;
+}
+
 /** One answer's place in the hashed sample. */
 export interface SampleEntry {
   /** The answer's document id. */
   id: string;
-  /** Its `answerHash`. */
+  /** Its `answerHash`, or -1 for an admin's test, which is always in. */
   hash: number;
 }
 
