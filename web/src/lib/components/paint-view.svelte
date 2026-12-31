@@ -1,18 +1,21 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { type Atlas, loadAtlas, shapesFor } from "#lib/atlas.ts";
-  import { colorCountFor } from "#lib/backend.ts";
+  import { type Account, colorCountFor } from "#lib/backend.ts";
   import Button from "#lib/components/button.svelte";
   import Painter from "#lib/components/painter.svelte";
   import { deleteDraft, readDraft, writeDraft } from "#lib/drafts.ts";
   import { submitErrorMessage } from "#lib/firestore-backend.ts";
   import { encodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { UNPAINTED } from "#lib/palette.ts";
-  import { backend, refreshStatus, session } from "#lib/session.svelte.ts";
+  import { backend, session } from "#lib/session.svelte.ts";
 
   let {
+    account,
     onready,
   }: {
+    /** Who is painting. */
+    account: Account;
     /** Called once its first content is drawn, or has failed to load. */
     onready?: () => void;
   } = $props();
@@ -29,10 +32,8 @@
   let painter: ReturnType<typeof Painter> | undefined = $state();
   // Set when Submit is pressed with states unpainted; cleared once all are.
   let missingNote = $state("");
-  // The uid whose draft is loaded, so a new sign-in loads its own.
-  let loadedFor = $state<string | null>(null);
-  // The uid whose number of colors is being worked out, so it's asked once.
-  let loadingFor: string | null = null;
+  // Whether what to start from is known: a draft or nothing.
+  let started = $state(false);
 
   $effect(() => {
     loadAtlas()
@@ -47,21 +48,16 @@
   });
 
   $effect(() => {
-    if (session.account && loadingFor !== session.account.uid) {
-      const { uid, googleId } = session.account;
-      loadingFor = uid;
-      colorCountFor(googleId).then((dealt) => {
-        if (loadingFor !== uid) return;
-        colorCount = dealt;
-        colors =
-          readDraft(uid, map, dealt) ?? map.pieceIds.map(() => UNPAINTED);
-        loadedFor = uid;
-      });
-    }
+    colorCountFor(account.googleId).then((dealt) => {
+      colorCount = dealt;
+      colors =
+        readDraft(account.uid, map, dealt) ?? map.pieceIds.map(() => UNPAINTED);
+      started = true;
+    });
   });
 
   $effect(() => {
-    if (atlas && loadedFor) onready?.();
+    if (atlas && started) onready?.();
   });
 
   // The submit confirmation is a modal dialog, open while `confirming` says so.
@@ -118,14 +114,13 @@
   }
 
   function changed(): void {
-    if (loadedFor) writeDraft(loadedFor, map, colors);
+    writeDraft(account.uid, map, colors);
     // Its counts would go stale; the next press of Submit says it afresh.
     missingNote = "";
   }
 
   async function submit(): Promise<void> {
-    const account = session.account;
-    if (!complete || !account) return;
+    if (!complete) return;
     submitting = true;
     failure = "";
     try {
@@ -136,7 +131,8 @@
     } catch (error) {
       console.warn("submit", error);
       confirming = false;
-      await refreshStatus();
+      const status = await backend.status(account).catch(() => null);
+      session.voted = status?.voted ?? false;
       failure = session.voted
         ? "This account has already submitted an answer."
         : submitErrorMessage(error);
@@ -148,7 +144,7 @@
 
 {#if !atlas && failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
-{:else if atlas && loadedFor !== null}
+{:else if atlas && started}
   <div
     class="flex flex-col gap-3 sm:gap-4 phone:min-h-0 phone:flex-1"
     data-paint-app

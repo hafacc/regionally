@@ -281,3 +281,26 @@ test("sign in, paint, submit once, see results, then admin", async ({
     page.getByRole("button", { name: "Sign in with Google" }),
   ).toBeVisible();
 });
+
+test("a vote that can't be checked says so instead of asking for another", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === "regionally:local:voters" && !("online" in window))
+        throw new Error("offline");
+      else return getItem.call(this, key);
+    };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign in with Google" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Couldn't reach the server to check whether you've answered.",
+  );
+  await expect(page.getByTestId("painted")).toHaveCount(0);
+  await page.evaluate(() => Object.assign(window, { online: true }));
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("painted")).toHaveText("0/50");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

@@ -19,8 +19,9 @@ export const LOCAL_KEYS = {
 } as const;
 
 function readList<Item>(key: string): Item[] {
+  const kept = localStorage.getItem(key) ?? "[]";
   try {
-    const value = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const value = JSON.parse(kept);
     return Array.isArray(value) ? value : [];
   } catch {
     return [];
