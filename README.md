@@ -20,17 +20,30 @@ Results are only shown to people who have answered, so they can't sway an answer
 An **Admin** button in the header, for admins alone, opens the admin page. It shows every answer (as a small map with its
 number of colors and day) and the results, with more options: the fast method, region sizes by land area or
 population, near-identical splits grouped, and every pair of states together counted the same, however small their
-region. Nothing else on the site mentions it.
+region. Nothing else on the site mentions it, and anyone else has only the states.
 
-**Paint a test** on the admin page adds an answer of the admin's: **Submit test** counts the painting as one more answer
-and shows it beside the results. A test starts with the account's number of colors, and the admin can pick another, 2 to
-7; going down clears what had the colors dropped, which Undo takes back. **Test counts as** makes it weigh as much as up
-to 500 such answers, to see how the results would change with more like it. A test is never sent anywhere. It is kept in
-the browser, until it is repainted or removed, and it is apart from the admin's own answer, which they give on the site
-as anyone does.
+A switch on the admin page picks the **input** to try: the states, or the counties, which aren't open yet. Each shows
+the results of the states' answers as answers to that map, and **Paint a test** adds one more: **Submit test** counts the
+painting as one more answer and shows it beside the results. A test starts with the account's number of colors, and the
+admin can pick another, 2 to 7; going down clears what had the colors dropped, which Undo takes back. **Test counts
+as** makes it weigh as much as up to 500 such answers, to see how the results would change with more like it. A test is
+never sent anywhere. It is kept in the browser, one per input, until it is repainted or removed, and it is apart from
+the admin's own answer, which they give on the site as anyone does.
+
+- **Counties**: brush the regions onto all 3,142 counties with a round brush (small, medium or large); state lines are
+  drawn only to find your way. **Fill the rest** paints the counties left in one step, which Undo takes back: each takes
+  the color that reaches it first from the painted ones, spreading county to county across shared borders, the lower
+  color winning a tie, and an island no painting reaches takes the color painted nearest to it on the globe. In a states
+  answer each county has its state's color. The results count land by area, with one more option: letting the search
+  move each county into any region rather than only nearby ones. Its maps have state lines over fainter county lines,
+  and only state lines when small.
 
 A bar shows how far along a map is that takes more than a moment to work out; the map before it stays up, faded, until
 the new one is final.
+
+`adminOnly` on a map in `web/src/lib/variants.ts` keeps it from taking answers, and `adminOnly` in
+`firebase/firestore.rules` must list the same maps: the rules refuse answers to them from everyone, admins included, and
+reading them from everyone but admins.
 
 ## Running it
 
@@ -52,9 +65,9 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun dev:emulated` | the site on the Auth and Firestore emulators, at <http://localhost:3001> (needs Java) |
 | `bun export` | static site into `web/out/` |
 | `bun lint` | svelte-check, tsc and Biome |
-| `bun run test` | unit tests: the analysis, keeping a painter's map in view, share links, and tests kept on the device |
+| `bun run test` | unit tests: the analysis, the brush, keeping a painter's map in view, share links, states answers as answers to the other maps, and tests kept on the device |
 | `bun rules` | Firestore rules, `set-admin` and `restore-own-answers` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
-| `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones, the admin page's test, and nothing of it for anyone else |
+| `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones, a test on each of the admin page's inputs, and nothing of it for anyone else |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
 | `bun restore-own-answers` | tie the answers given before sharing to their accounts (`--write` to write); see below |
 | `bun bench 64 256 1024` | time the analysis against the number of answers; `bun bench counties 100 1000` times the first result the page shows |
@@ -126,11 +139,31 @@ again, up to 12 times, while the account still hasn't voted; 30 people submittin
 through. A signed-in person learns whether they've voted by reading `voters/{their key}`, which never exists and which
 the rules allow only when the key is in `meta/voted`; nobody else's key is shown.
 
+Counties keep the same three documents, and the same voter check, apart under `variants/counties/`, with the records
+split over shards, since a county answer alone takes about 3.2 KB:
+
+- `variants/{v}/shards/{i}`: `{ records }`, answers `i·size + 1` to `(i + 1)·size` in order, 250 to a shard for the
+  counties, about 800 KB. A county record holds one digit per county in sorted-FIPS order. Readable by people who have
+  answered that map, and by admins.
+- `variants/{v}/meta/count` and `variants/{v}/meta/voted`: as `meta/count` and `meta/voted`, for that map alone.
+- `variants/{v}/voters/{key}`: the voted check, for that map alone.
+
+While a map is admin only (the counties, for now), every one of its documents is closed to anyone
+without the admin claim, and nobody may answer it, admins included.
+
+A vote there appends to the shard its number falls in, and the rules check it as above: the shard's records are the old
+ones plus one well-formed record numbered n, so a full shard is never written again and the next vote starts the next
+shard empty. Showing a map's results reads its count and then each shard: `1 + ⌈n / size⌉` reads, but full shards come
+from the browser's own Firestore cache once it has them, so a return visit reads only the count and the last shard.
+Voter keys hash the Google account id with a suffix per map (`:regionally-voter:counties`, …), so each map has its own
+one answer per account, and one account's keys in two maps can't be matched. The number of colors hashes it with one
+suffix for every map (`:regionally-colors`), so an account has the same number on each.
+
 Your own map is also kept in your browser's `localStorage`, under your uid, so the results can set it beside the
 consensus. It never leaves the device. On another device the results show the consensus alone and a shared link's page only
 the shared map, each with a note that answers are anonymous and your map is in the browser you answered from.
 
-The answers given before sharing existed were tied back to their accounts, in `own/{uid}` (`{ record }`,
+The states answers given before sharing existed were tied back to their accounts, in `own/{uid}` (`{ record }`,
 readable only by that account, written by `bun restore-own-answers`), so their owners could share them: their results
 read it once and keep it in the browser from then on. Newer answers aren't tied to accounts.
 
@@ -144,16 +177,17 @@ What this doesn't hide:
 - **Recomputing keys.** The suffix is in the public client, so anyone with a list of Google account ids (the project
   owner, from Auth) can tell which accounts voted, though not what they answered.
 - **Firestore's own metadata.** Each document's update time is exact, and the project owner can line up the update
-  history of `meta/answers` with Auth's last-sign-in times in the console or logs.
+  history of `meta/answers` or a shard with Auth's last-sign-in times in the console or logs.
 - **Colors dealt.** The number of colors comes from a hash of the account's Google account id and a fixed suffix,
   which the rules check. Anyone with a list of Google account ids (the project owner, from Auth) can work out each
   account's number of colors, which narrows its answer down to the ones with that number.
 - **Shared links.** A link holds the sharer's map, so anyone who gets it and can read the answers can tell which
   answer is the sharer's.
-- **Size.** Each of `meta/answers` and `meta/voted` is one document, capped at 1 MiB by Firestore. A record or a key
-  takes about 70 bytes, so both fill up at about 14,000 answers. At the cap every vote is refused, and the paint page
-  says the answer store is full; going further would mean splitting the records over more documents. Votes are also
-  limited to about one a second, Firestore's sustained rate for one document.
+- **Size.** Each of `meta/answers` and the voted maps is one document, capped at 1 MiB by Firestore. A record or a key
+  takes about 70 bytes, so the states fill up at about 14,000 answers, and the voted map caps the counties at
+  about 14,000 answers too, their shards notwithstanding. At the cap every vote is refused, and the paint
+  page says the answer store is full; going further would mean splitting the voted map too. Votes are also limited to
+  about one a second, Firestore's sustained rate for one document.
 
 ## Data
 

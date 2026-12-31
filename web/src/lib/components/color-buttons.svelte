@@ -11,8 +11,8 @@
   }: {
     /** How much is painted in each color. */
     counts: readonly number[];
-    /** The color painted with. */
-    active: number;
+    /** The color painted with, null while none is. */
+    active: number | null;
     /** Whether to blink the colors not used yet. */
     flashing: boolean;
     /** Called with the color picked. */

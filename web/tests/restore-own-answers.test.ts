@@ -4,6 +4,7 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { colorCountFor, voterKey } from "../src/lib/backend";
 import { STATES_MAP } from "../src/lib/maps";
+import { STATES_VARIANT } from "../src/lib/variants";
 
 // Run through the Auth and Firestore emulators with `bun rules`; skipped
 // without them.
@@ -109,7 +110,7 @@ describe("restore-own-answers script", () => {
     ];
     const voters: Record<string, boolean> = {};
     for (const account of accounts.filter(({ voted }) => voted)) {
-      voters[await voterKey(account.googleId)] = true;
+      voters[await voterKey(account.googleId, STATES_VARIANT)] = true;
     }
     await firestore.doc("meta/answers").set({ records });
     await firestore.doc("meta/voted").set({ voters });

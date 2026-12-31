@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { type Atlas, shapesFor } from "../atlas";
+  import { Blink } from "../blink.svelte";
   import type { MapInfo } from "../maps";
   import { GROUP_NAMES, groupFill, UNPAINTED } from "../palette";
   import { Viewport } from "../viewport.svelte";
@@ -45,9 +46,6 @@
     helpText?: Snippet;
   } = $props();
 
-  /** How long `showMissing` blinks what's missing, in ms. */
-  const FLASH_MILLIS = 2400;
-
   const shapes = $derived(shapesFor(map, atlas));
 
   let tool = $state<Tool>("paint");
@@ -64,8 +62,7 @@
   let lastTouched = $state<number | null>(null);
   // Said to screen readers once a stroke ends.
   let announcement = $state("");
-  let flashing = $state(false);
-  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  const blink = new Blink();
   let svg: SVGSVGElement | undefined = $state();
 
   // The colors each change overwrote, to put back on undo, and how many there
@@ -79,7 +76,7 @@
   // the stroke back.
   let touchedBeforeStroke: number | null = null;
 
-  $effect(() => () => clearTimeout(flashTimer));
+  $effect(() => () => blink.stop());
 
   $effect(() => viewport.fit());
   $effect(() => {
@@ -249,14 +246,7 @@
 
   /** Blink the unpainted states and unused colors; again on a second call. */
   export function showMissing(): void {
-    clearTimeout(flashTimer);
-    flashing = false;
-    requestAnimationFrame(() => {
-      flashing = true;
-      flashTimer = setTimeout(() => {
-        flashing = false;
-      }, FLASH_MILLIS);
-    });
+    blink.start();
   }
 </script>
 
@@ -264,7 +254,7 @@
   {viewport}
   counts={usedCounts}
   active={activeColor}
-  {flashing}
+  flashing={blink.on}
   onpick={(color) => (activeColor = color)}
   named={named !== null && shapes[named]
     ? { name: shapes[named].name, color: colors[named] }
@@ -300,7 +290,7 @@
         <path
           d={shape.path}
           data-index={index}
-          class={flashing && colors[index] === UNPAINTED
+          class={blink.on && colors[index] === UNPAINTED
             ? "flash-unpainted"
             : ""}
           style:fill={groupFill(colors[index])}

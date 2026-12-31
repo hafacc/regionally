@@ -2,6 +2,7 @@ import type { Account, Backend } from "./backend";
 import { configured, usingEmulators } from "./firebase";
 import { firestoreBackend } from "./firestore-backend";
 import { localBackend } from "./local-backend";
+import { STATES_VARIANT } from "./variants";
 
 /**
  * Whether this build keeps everything in the browser instead of Firebase:
@@ -61,7 +62,7 @@ export async function readStatus(): Promise<void> {
   session.failure = "";
   let failure = "";
   const status = await (account
-    ? backend.status(account).catch((error) => {
+    ? backend.status(account, STATES_VARIANT).catch((error) => {
         console.warn("status", error);
         failure = "Couldn't reach the server to check whether you've answered.";
         return null;

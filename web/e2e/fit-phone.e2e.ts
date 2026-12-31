@@ -63,75 +63,81 @@ function cutOff(page: Page): Promise<string[]> {
   });
 }
 
-test("nothing is cut off painting on a small phone", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 553 });
-  await paintTest(page, 7);
-  const map = page.getByRole("application");
-  const colors = page.getByRole("toolbar", { name: "Colors" });
-  for (const count of ["7", "3"]) {
-    for (const [width, height, mapHeight] of [...SIDEWAYS, ...UPRIGHT]) {
-      await page.setViewportSize({ width, height });
-      await page
-        .getByRole("group", { name: "Regions" })
-        .getByRole("button", { name: count })
-        .tap();
-      await expect(colors.getByRole("button")).toHaveCount(Number(count));
-      // The page takes a frame or two to settle once turned.
-      await page.waitForTimeout(300);
-      const at = `${count} colors at ${width}x${height}`;
-      expect(await cutOff(page), at).toEqual([]);
-      const before = await map.boundingBox();
-      await page.getByRole("button", { name: "Submit test" }).tap();
-      await expect(page.getByTestId("missing")).toContainText("submit");
-      expect(await cutOff(page), `${at}, with a note`).toEqual([]);
-      expect(await map.boundingBox()).toEqual(before);
-      expect(before?.height ?? 0, at).toBeGreaterThanOrEqual(
-        mapHeight ?? height - 60,
-      );
-      expect(
-        await page.evaluate(() => [
-          document.documentElement.scrollWidth,
-          document.documentElement.scrollHeight,
-        ]),
-        at,
-      ).toEqual([width, height]);
-      // The instructions open over the map, and leave the rest alone.
-      const help = page.getByRole("button", { name: /^How to/ });
-      const panel = page.getByTestId("how-to");
-      await help.tap();
-      await expect(panel).toBeVisible();
-      expect(await map.boundingBox(), at).toEqual(before);
-      expect(await cutOff(page), `${at}, with help`).toEqual([]);
-      const text = await panel.boundingBox();
-      if (!text || !before) throw new Error("no instructions");
-      expect(text.x).toBeGreaterThanOrEqual(before.x);
-      expect(text.y).toBeGreaterThanOrEqual(before.y);
-      expect(text.x + text.width).toBeLessThanOrEqual(before.x + before.width);
-      expect(text.y + text.height).toBeLessThanOrEqual(
-        before.y + before.height,
-      );
-      await page.screenshot({
-        path: `${SCREENSHOTS}/help-${count}-${width}x${height}.png`,
-      });
-      await panel.getByRole("button", { name: "Close" }).tap();
-      await expect(panel).toHaveCount(0);
-      await page.screenshot({
-        path: `${SCREENSHOTS}/fit-${count}-${width}x${height}.png`,
-      });
+for (const input of ["States", "Counties"] as const) {
+  test(`nothing is cut off painting the ${input.toLowerCase()} on a small phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 553 });
+    await paintTest(page, 7, input);
+    const map = page.getByRole("application");
+    const colors = page.getByRole("toolbar", { name: "Colors" });
+    for (const count of ["7", "3"]) {
+      for (const [width, height, mapHeight] of [...SIDEWAYS, ...UPRIGHT]) {
+        await page.setViewportSize({ width, height });
+        await page
+          .getByRole("group", { name: "Regions" })
+          .getByRole("button", { name: count })
+          .tap();
+        await expect(colors.getByRole("button")).toHaveCount(Number(count));
+        // The page takes a frame or two to settle once turned.
+        await page.waitForTimeout(300);
+        const at = `${count} colors at ${width}x${height}`;
+        expect(await cutOff(page), at).toEqual([]);
+        const before = await map.boundingBox();
+        await page.getByRole("button", { name: "Submit test" }).tap();
+        await expect(page.getByTestId("missing")).toContainText("submit");
+        expect(await cutOff(page), `${at}, with a note`).toEqual([]);
+        expect(await map.boundingBox()).toEqual(before);
+        expect(before?.height ?? 0, at).toBeGreaterThanOrEqual(
+          mapHeight ?? height - 60,
+        );
+        expect(
+          await page.evaluate(() => [
+            document.documentElement.scrollWidth,
+            document.documentElement.scrollHeight,
+          ]),
+          at,
+        ).toEqual([width, height]);
+        // The instructions open over the map, and leave the rest alone.
+        const help = page.getByRole("button", { name: /^How to/ });
+        const panel = page.getByTestId("how-to");
+        await help.tap();
+        await expect(panel).toBeVisible();
+        expect(await map.boundingBox(), at).toEqual(before);
+        expect(await cutOff(page), `${at}, with help`).toEqual([]);
+        const text = await panel.boundingBox();
+        if (!text || !before) throw new Error("no instructions");
+        expect(text.x).toBeGreaterThanOrEqual(before.x);
+        expect(text.y).toBeGreaterThanOrEqual(before.y);
+        expect(text.x + text.width).toBeLessThanOrEqual(
+          before.x + before.width,
+        );
+        expect(text.y + text.height).toBeLessThanOrEqual(
+          before.y + before.height,
+        );
+        await page.screenshot({
+          path: `${SCREENSHOTS}/help-${input}-${count}-${width}x${height}.png`,
+        });
+        await panel.getByRole("button", { name: "Close" }).tap();
+        await expect(panel).toHaveCount(0);
+        await page.screenshot({
+          path: `${SCREENSHOTS}/fit-${input}-${count}-${width}x${height}.png`,
+        });
+      }
     }
-  }
-});
+  });
+}
 
 test("on a phone on its side the main map is the largest", async ({ page }) => {
   await page.goto("/");
-  await paintTest(page, 3);
+  await paintTest(page, 3, "States");
   await seedStates(page);
   await page.reload();
   for (const [width, height] of [...SIDEWAYS, [390, 664]] as const) {
     await page.setViewportSize({ width, height });
     if (await page.getByRole("button", { name: "Close admin" }).count())
       await page.getByRole("button", { name: "Close admin" }).tap();
-    await openAdmin(page);
+    await openAdmin(page, "States");
     await expect(page.locator("[data-map-image] img").nth(1)).toBeAttached();
     const widths = await page
       .locator("[data-map-image]")
@@ -144,7 +150,7 @@ test("on a phone on its side the main map is the largest", async ({ page }) => {
 test("the instructions close by a tap beside them, the button or Escape", async ({
   page,
 }) => {
-  await paintTest(page, 3);
+  await paintTest(page, 3, "States");
   const help = page.getByRole("button", { name: "How to paint" });
   const panel = page.getByTestId("how-to");
   await help.tap();

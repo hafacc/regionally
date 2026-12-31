@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { openAdmin, paintTest, seedStates } from "./accounts.ts";
+import { type Input, openAdmin, paintTest, seedStates } from "./accounts.ts";
 
 /** What the recorder has seen since it was last emptied. */
 interface Seen {
@@ -94,7 +94,7 @@ async function shownSince(page: Page): Promise<Seen> {
 
 /** Each input, and tests of it with 2 and with 3 colors. */
 const INPUTS: readonly {
-  input: string;
+  input: Input;
   two: string;
   three: string;
 }[] = [
@@ -103,6 +103,11 @@ const INPUTS: readonly {
     two: "01".repeat(25),
     three: `${"012".repeat(16)}01`,
   },
+  {
+    input: "Counties",
+    two: "01".repeat(1571),
+    three: `${"012".repeat(1047)}0`,
+  },
 ];
 
 for (const { input, two, three } of INPUTS) {
@@ -110,7 +115,7 @@ for (const { input, two, three } of INPUTS) {
     page,
   }) => {
     await page.addInitScript(record);
-    await paintTest(page, 3);
+    await paintTest(page, 3, input);
     await seedStates(page);
     const key = `regionally:test:local-user:${input.toLowerCase()}`;
     const draftKey = key.replace("test", "test-draft");
@@ -121,10 +126,15 @@ for (const { input, two, three } of INPUTS) {
       );
     await keep(key, `3-${three}`);
 
-    // The first load, on the test's own number of regions.
+    // The first load, on the test's own number of regions; the states come up
+    // before the others.
     await page.reload();
-    await openAdmin(page);
-    const first = await shownSince(page);
+    await openAdmin(page, "States");
+    let first = await shownSince(page);
+    if (input !== "States") {
+      await page.getByRole("button", { name: input }).click();
+      first = await shownSince(page);
+    }
     expect(first.results).toHaveLength(1);
     expect(first.beside).toHaveLength(1);
 

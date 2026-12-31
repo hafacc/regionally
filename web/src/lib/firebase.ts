@@ -5,7 +5,8 @@ import {
   type Firestore,
   getFirestore,
   initializeFirestore,
-  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from "firebase/firestore";
 
 /**
@@ -76,9 +77,14 @@ export function auth(): Auth {
 export function db(): Firestore {
   if (cachedDb) return cachedDb;
   try {
-    // Memory only: answers are read fresh for each analysis, so a disk cache
-    // would only hold stale copies of other people's answers.
-    cachedDb = initializeFirestore(app(), { localCache: memoryLocalCache() });
+    // On disk, so a variant's full shards, which never change, are read from
+    // the server once per device; everything else is still read from the
+    // server first.
+    cachedDb = initializeFirestore(app(), {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
   } catch (error) {
     // Already initialized, e.g. HMR reusing the app instance.
     console.warn("firestore: reusing existing instance", error);

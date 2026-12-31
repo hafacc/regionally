@@ -23,6 +23,7 @@
   import { phoneOnSide } from "#lib/screen.ts";
   import { backend, session } from "#lib/session.svelte.ts";
   import type { TestPainting } from "#lib/state-answers.ts";
+  import { STATES_VARIANT } from "#lib/variants.ts";
   import { submitAnswer } from "#lib/vote.ts";
 
   let {
@@ -199,7 +200,7 @@
         <h1
           class="col-span-2 text-xl font-extrabold tracking-tight sm:col-span-1 sm:text-2xl short:sr-only"
         >
-          Paint the states into {colorCount} regions
+          {STATES_VARIANT.paintTitle(colorCount)}
         </h1>
         <p
           class="col-start-1 hidden max-w-2xl text-sm text-muted sm:block short:hidden"

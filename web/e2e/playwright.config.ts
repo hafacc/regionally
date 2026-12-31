@@ -23,6 +23,7 @@ export default defineConfig({
       name: "desktop",
       testMatch: [
         "regionally.e2e.ts",
+        "counties.e2e.ts",
         "admin.e2e.ts",
         "maps.e2e.ts",
         "once.e2e.ts",
@@ -31,7 +32,7 @@ export default defineConfig({
     },
     {
       name: "phone",
-      testMatch: ["phone.e2e.ts", "fit-phone.e2e.ts"],
+      testMatch: ["phone.e2e.ts", "counties-phone.e2e.ts", "fit-phone.e2e.ts"],
       use: { ...devices["Pixel 7"], channel: "chrome" },
     },
   ],

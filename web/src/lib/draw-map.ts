@@ -1,4 +1,5 @@
 import { type Atlas, shapesFor, US_VIEW_BOX } from "./atlas";
+import type { CountyAtlas } from "./county-atlas";
 import type { MapInfo } from "./maps";
 
 /** The colors a map is drawn in. */
@@ -75,4 +76,105 @@ export function drawGroups(
   context.strokeStyle = colors.stateLine;
   context.lineWidth = pixel;
   context.stroke(new Path2D(atlas.stateBorders));
+}
+
+// Each county atlas's outlines and lines, parsed once however many
+// maps draw them.
+const countyPathCache = new WeakMap<CountyAtlas, Path2D[]>();
+const countyLinePaths = new WeakMap<
+  CountyAtlas,
+  { county: Path2D; state: Path2D }
+>();
+
+/** The colors of the lines on a county map. */
+export interface CountyLineColors {
+  /** Between two counties of a state, drawn faintly; none without it. */
+  county?: string;
+  /** Between two states. */
+  state: string;
+}
+
+/** Each county's outline as a `Path2D`, in `ALL_COUNTY_IDS` order. */
+export function countyPaths(atlas: CountyAtlas): Path2D[] {
+  let paths = countyPathCache.get(atlas);
+  if (!paths) {
+    paths = atlas.paths.map((path) => new Path2D(path));
+    countyPathCache.set(atlas, paths);
+  }
+  return paths;
+}
+
+/**
+ * Fill the counties by group, each group as one shape so no line shows
+ * between two counties of the same group, stripe the counties with more than
+ * one option, and draw over them the county lines, faintly, and the state
+ * lines, thicker with county lines to stand out from than without. Same
+ * conventions as `drawGroups`.
+ */
+export function drawCountyGroups(
+  context: CanvasRenderingContext2D,
+  atlas: CountyAtlas,
+  labels: ArrayLike<number>,
+  groups: readonly string[],
+  lineColors: CountyLineColors,
+  pixel: number,
+  ratio: number,
+  options?: readonly (readonly number[])[],
+): void {
+  const paths = countyPaths(atlas);
+  context.lineJoin = "round";
+  const regions = groups.map(() => new Path2D());
+  paths.forEach((path, index) => {
+    regions[labels[index]]?.addPath(path);
+  });
+  regions.forEach((region, group) => {
+    context.fillStyle = groups[group];
+    context.fill(region);
+    // A hairline of the same color closes the antialiasing seams.
+    context.strokeStyle = groups[group];
+    context.lineWidth = (0.6 * pixel) / ratio;
+    context.stroke(region);
+  });
+  // Stripes about 5 CSS pixels wide, at 45°, lined up across counties.
+  const band = 5 * pixel;
+  paths.forEach((path, index) => {
+    const choices = options?.[index];
+    if (!choices || choices.length < 2) return;
+    const [minX, minY, maxX, maxY] = atlas.outlines[index].bbox;
+    context.save();
+    context.clip(path);
+    for (
+      let stripe = Math.floor((minX - maxY) / band) - 1;
+      stripe * band <= maxX - minY;
+      stripe++
+    ) {
+      const offset = stripe * band;
+      const color =
+        ((stripe % choices.length) + choices.length) % choices.length;
+      context.fillStyle = groups[choices[color]];
+      context.beginPath();
+      context.moveTo(offset + minY, minY);
+      context.lineTo(offset + band + minY, minY);
+      context.lineTo(offset + band + maxY, maxY);
+      context.lineTo(offset + maxY, maxY);
+      context.fill();
+    }
+    context.restore();
+  });
+  let lines = countyLinePaths.get(atlas);
+  if (!lines) {
+    lines = {
+      county: new Path2D(atlas.countyLines),
+      state: new Path2D(atlas.stateLines),
+    };
+    countyLinePaths.set(atlas, lines);
+  }
+  if (lineColors.county) {
+    context.strokeStyle = lineColors.county;
+    context.lineWidth = 0.5 * pixel;
+    context.stroke(lines.county);
+  }
+  context.strokeStyle = lineColors.state;
+  context.lineWidth = (lineColors.county ? 1.5 : 0.75) * pixel;
+  context.stroke(lines.state);
 }

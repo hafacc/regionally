@@ -1,18 +1,20 @@
 import { type Atlas, US_VIEW_BOX } from "./atlas";
-import { drawGroups, piecePaths } from "./draw-map";
+import type { CountyAtlas } from "./county-atlas";
+import { drawCountyGroups, drawGroups, piecePaths } from "./draw-map";
 import { MAX_COLORS, STATES_MAP } from "./maps";
 
-/** A map to draw as a picture: the states by region. */
-export interface MapPicture {
-  /** Which map it is. */
-  kind: "states";
-  /** The states' shapes. */
-  atlas: Atlas;
-  /** Group per state. */
+/** The regions a map's pieces are in. */
+interface PieceRegions {
+  /** Group per piece. */
   labels: ArrayLike<number>;
-  /** Per state, every group it could be in; more than one draws stripes. */
+  /** Per piece, every group it could be in; more than one draws stripes. */
   options?: readonly (readonly number[])[];
 }
+
+/** A map to draw as a picture: the states or counties by region. */
+export type MapPicture =
+  | ({ kind: "states"; atlas: Atlas } & PieceRegions)
+  | ({ kind: "counties"; atlas: CountyAtlas } & PieceRegions);
 
 /** Large for a map to look at and save; small for one of many. */
 export type PictureSize = "large" | "small";
@@ -50,16 +52,32 @@ export function drawPicture(
   const stateLine = color("--color-state-line");
   const pixel = line / scale;
   context.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
-  const { atlas, labels, options } = picture;
-  drawGroups(
-    context,
-    piecePaths(STATES_MAP, atlas),
-    atlas,
-    labels,
-    { groups, stateLine },
-    pixel,
-    1,
-    options,
-  );
+  if (picture.kind === "states") {
+    const { atlas, labels, options } = picture;
+    drawGroups(
+      context,
+      piecePaths(STATES_MAP, atlas),
+      atlas,
+      labels,
+      { groups, stateLine },
+      pixel,
+      1,
+      options,
+    );
+  } else {
+    const { atlas, labels, options } = picture;
+    // So small, lines between counties would only gray it.
+    const county = size === "large" ? color("--color-county-ink") : undefined;
+    drawCountyGroups(
+      context,
+      atlas,
+      labels,
+      groups,
+      { county, state: color("--color-state-ink") },
+      pixel,
+      1,
+      options,
+    );
+  }
   return canvas;
 }

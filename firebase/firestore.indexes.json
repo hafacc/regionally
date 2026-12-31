@@ -10,6 +10,11 @@
       "collectionGroup": "meta",
       "fieldPath": "records",
       "indexes": []
+    },
+    {
+      "collectionGroup": "shards",
+      "fieldPath": "records",
+      "indexes": []
     }
   ]
 }

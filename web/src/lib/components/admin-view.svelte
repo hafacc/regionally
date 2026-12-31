@@ -3,11 +3,15 @@
   import type { Account, StoredAnswer } from "#lib/backend.ts";
   import Button from "#lib/components/button.svelte";
   import ConsensusCompare from "#lib/components/consensus-compare.svelte";
+  import CountyPaintView from "#lib/components/county-paint-view.svelte";
   import GroupMap from "#lib/components/group-map.svelte";
   import PaintView from "#lib/components/paint-view.svelte";
-  import ResultsView from "#lib/components/results-view.svelte";
+  import ResultsView, {
+    type ResultsDrawing,
+  } from "#lib/components/results-view.svelte";
   import Segmented from "#lib/components/segmented.svelte";
   import { defaultOptions } from "#lib/consensus.ts";
+  import { type CountyAtlas, loadCountyAtlas } from "#lib/county-atlas.ts";
   import {
     deleteDraft,
     deleteTest,
@@ -19,6 +23,7 @@
   import { decodeAssignment, STATES_MAP } from "#lib/maps.ts";
   import { backend } from "#lib/session.svelte.ts";
   import { combinedAnswers, type TestAnswer } from "#lib/state-answers.ts";
+  import { STATES_VARIANT, VARIANTS, type VariantId } from "#lib/variants.ts";
 
   let {
     account,
@@ -33,19 +38,34 @@
   /** Submissions shown at first, and added by each "Show more". */
   const PAGE_SIZE = 48;
 
+  let input = $state<VariantId>("states");
   let atlas = $state.raw<Atlas | null>(null);
+  let countyAtlas = $state.raw<CountyAtlas | null>(null);
   let answers = $state.raw<StoredAnswer[] | null>(null);
   let tab = $state<"results" | "answers">("results");
   let shownCount = $state(PAGE_SIZE);
   let failure = $state("");
-  let painting = $state(false);
+  // The map being painted, if one is; picking another leaves it.
+  let painting = $state<VariantId | null>(null);
   let paintedCount = $state(0);
-  // Kept only on this device.
-  let test = $state.raw<TestAnswer | null>(null);
-  $effect.pre(() => {
-    test = readTest(account.uid, "states");
+  const paintingInput = $derived(
+    painting === input ? VARIANTS.find(({ id }) => id === input) : undefined,
+  );
+  // One test per map, kept only on this device.
+  let tests = $state.raw<Record<VariantId, TestAnswer | null>>({
+    states: null,
+    counties: null,
   });
-  let options = $state(defaultOptions("states"));
+  $effect.pre(() => {
+    tests = {
+      states: readTest(account.uid, "states"),
+      counties: readTest(account.uid, "counties"),
+    };
+  });
+  const options = $state({
+    states: defaultOptions("states"),
+    counties: defaultOptions("counties"),
+  });
 
   function mapFailed(error: unknown): void {
     console.warn("atlas", error);
@@ -62,8 +82,18 @@
   });
 
   $effect(() => {
+    if (input === "counties") {
+      loadCountyAtlas()
+        .then((loaded) => {
+          countyAtlas = loaded;
+        })
+        .catch(mapFailed);
+    }
+  });
+
+  $effect(() => {
     backend
-      .answers()
+      .answers(STATES_VARIANT)
       .then((loaded) => {
         // Newest first.
         answers = [...loaded].sort(
@@ -78,8 +108,15 @@
       });
   });
 
-  const combined = $derived(answers && combinedAnswers(answers, test));
-  const drawing = $derived(atlas && ({ kind: "states", atlas } as const));
+  const test = $derived(tests[input]);
+  const combined = $derived(answers && combinedAnswers(input, answers, test));
+  const drawing = $derived.by((): ResultsDrawing | null => {
+    if (input === "states") {
+      return atlas && { kind: "states", atlas };
+    } else {
+      return countyAtlas && { kind: "counties", atlas: countyAtlas };
+    }
+  });
   const testMap = $derived(
     test
       ? {
@@ -92,23 +129,23 @@
     start: test,
     onsubmit: (painted: TestAnswer) => {
       keepTest({ ...painted, countsAs: test?.countsAs });
-      deleteDraft(testDraftKey(account.uid, "states"));
-      painting = false;
+      deleteDraft(testDraftKey(account.uid, input));
+      painting = null;
     },
     onback: () => {
-      painting = false;
+      painting = null;
     },
   });
 
   /** Keep a test, a new painting or counting as more or fewer answers. */
   function keepTest(kept: TestAnswer): void {
-    writeTest(account.uid, "states", kept);
-    test = kept;
+    writeTest(account.uid, input, kept);
+    tests = { ...tests, [input]: kept };
   }
 
   function removeTest(): void {
-    deleteTest(account.uid, "states");
-    test = null;
+    deleteTest(account.uid, input);
+    tests = { ...tests, [input]: null };
   }
 
   const dayFormat = new Intl.DateTimeFormat(undefined, {
@@ -117,31 +154,56 @@
   });
 </script>
 
-<!-- On a phone on its side or a very small one, painting gives the title's
-     line to the map. -->
-<h1
-  class="text-xl font-extrabold tracking-tight sm:text-2xl {painting
-    ? "short:sr-only cramped:sr-only"
+<!-- On a phone, painting leaves no room for the switch: Back brings it back.
+     On its side or a very small one, the title gives its line to the map, too. -->
+<div
+  class="flex flex-wrap items-center justify-between gap-3 {paintingInput
+    ? "short:contents cramped:contents"
     : ""}"
 >
-  {#if painting}
-    <!-- Empty until its number of colors is known. -->
-    {paintedCount > 0
-      ? `Paint the states into ${paintedCount} regions`
-      : "\u00a0"}
-  {:else}
-    Admin
-    {#if answers}
-      <span class="font-semibold text-muted" data-testid="submission-count"
-        >{answers.length}
-        {answers.length === 1 ? "answer" : "answers"}</span
-      >
+  <h1
+    class="text-xl font-extrabold tracking-tight sm:text-2xl {paintingInput
+      ? "short:sr-only cramped:sr-only"
+      : ""}"
+  >
+    {#if paintingInput}
+      <!-- Empty until its number of colors is known. -->
+      {paintedCount > 0 ? paintingInput.paintTitle(paintedCount) : "\u00a0"}
+    {:else}
+      Admin
+      {#if answers}
+        <span class="font-semibold text-muted" data-testid="submission-count"
+          >{answers.length}
+          {answers.length === 1 ? "answer" : "answers"}</span
+        >
+      {/if}
     {/if}
-  {/if}
-</h1>
+  </h1>
+  <div class={paintingInput ? "phone:hidden" : ""}>
+    <Segmented
+      label="Input"
+      choices={VARIANTS.map(({ id, label }) => [id, label] as const)}
+      bind:value={
+        () => input,
+        (chosen) => {
+    input = chosen;
+    painting = null;
+  }
+      }
+    />
+  </div>
+</div>
 
-{#if painting}
-  <PaintView {account} test={testPainting} bind:colorCount={paintedCount} />
+{#if painting === input}
+  {#if input === "states"}
+    <PaintView {account} test={testPainting} bind:colorCount={paintedCount} />
+  {:else}
+    <CountyPaintView
+      {account}
+      test={testPainting}
+      bind:colorCount={paintedCount}
+    />
+  {/if}
 {:else}
   <div class="flex flex-wrap items-center gap-3">
     <Button
@@ -149,7 +211,7 @@
       size="small"
       onclick={() => {
         paintedCount = 0;
-        painting = true;
+        painting = input;
       }}
     >
       {test ? "Repaint the test" : "Paint a test"}
@@ -163,28 +225,30 @@
           label="Test counts as"
           choices={TEST_COUNTS.map((count) => [count, String(count)] as const)}
           bind:value={
-            () => test?.countsAs ?? 1,
-            (countsAs) => test && keepTest({ ...test, countsAs })
+            () => test.countsAs ?? 1,
+            (countsAs) => keepTest({ ...test, countsAs })
           }
         />
         <span class="text-sm font-semibold max-sm:hidden">answers</span>
       </div>
     {/if}
-    <Segmented
-      label="Show"
-      choices={[
-        ["results", "Results"],
-        ["answers", "All answers"],
-      ]}
-      bind:value={tab}
-    />
+    {#if input === "states"}
+      <Segmented
+        label="Show"
+        choices={[
+          ["results", "Results"],
+          ["answers", "All answers"],
+        ]}
+        bind:value={tab}
+      />
+    {/if}
   </div>
 
   {#if failure}
     <p class="text-sm text-danger" role="alert">{failure}</p>
   {:else if !atlas || !answers || !combined}
     <!-- Blank until drawn: the splash covers it on a full page load. -->
-  {:else if tab === "answers"}
+  {:else if input === "states" && tab === "answers"}
     {#if answers.length === 0}
       <p class="text-muted">No answers yet.</p>
     {/if}
@@ -219,8 +283,8 @@
       </Button>
     {/if}
   {:else}
-    <!-- A newly painted test starts the results over. -->
-    {#key `${test?.colorCount} ${test?.assignment}`}
+    <!-- A newly painted test or another map starts the results over. -->
+    {#key `${input} ${test?.colorCount} ${test?.assignment}`}
       {#if drawing}
         {#if testMap}
           <ConsensusCompare
@@ -228,7 +292,7 @@
             answers={combined}
             mine={testMap}
             test
-            {options}
+            options={options[input]}
           />
         {/if}
         <ResultsView
@@ -237,7 +301,7 @@
           admin
           mine={testMap}
           {test}
-          bind:options
+          bind:options={options[input]}
           {onready}
         />
       {/if}

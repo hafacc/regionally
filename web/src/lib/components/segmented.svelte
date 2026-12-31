@@ -1,4 +1,6 @@
 <script lang="ts" generics="Value extends string | number">
+  import type { Snippet } from "svelte";
+
   /** Where a choice is, which sets its label and how it gives way on a phone. */
   type Place = "page" | "tools" | "regions";
 
@@ -39,6 +41,7 @@
     choices,
     value = $bindable(),
     place = "page",
+    face,
   }: {
     /** What the choice is, shown before it. */
     label: string;
@@ -48,6 +51,8 @@
     value: Value;
     /** Where it is. */
     place?: Place;
+    /** What a button shows in place of its words, which are then its name. */
+    face?: Snippet<[Value]>;
   } = $props();
 
   const classes = $derived(PLACES[place]);
@@ -66,9 +71,15 @@
           ? "bg-accent text-on-accent"
           : "text-text hover:bg-surface-hover"}"
         aria-pressed={value === option}
+        aria-label={face ? text : undefined}
+        title={face ? text : undefined}
         onclick={() => (value = option)}
       >
-        {text}
+        {#if face}
+          {@render face(option)}
+        {:else}
+          {text}
+        {/if}
       </button>
     {/each}
   </div>

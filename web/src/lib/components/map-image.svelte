@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { shapesFor, US_VIEW_BOX } from "../atlas";
+  import { containsPoint } from "../brush";
   import { piecePaths } from "../draw-map";
   import {
     drawPicture,
@@ -25,7 +26,7 @@
     picture: MapPicture;
     /** What a screen reader hears for the picture. */
     label: string;
-    /** Index of the state outlined and named, shared by maps side by side. */
+    /** Index of the state or county outlined and named, shared by maps side by side. */
     named?: number | null;
     /** The same for maps that share `named`, so a tap on one leaves the rest alone. */
     group?: string;
@@ -56,11 +57,20 @@
   let scheme = $state(0);
   let touch: { id: number; x: number; y: number; at: number } | null = null;
 
-  /** The state pointed at: its outline, name and colors, if it has its own. */
+  /** The state or county pointed at: its outline, name and colors, if it has its own. */
   const piece = $derived.by(() => {
     if (named === null) return null;
-    const shape = shapesFor(STATES_MAP, picture.atlas)[named];
-    return { path: shape.path, name: shape.name, colors: colorsOf(named) };
+    if (picture.kind === "counties") {
+      const { atlas } = picture;
+      return {
+        path: atlas.paths[named],
+        name: atlas.names[named],
+        colors: colorsOf(named),
+      };
+    } else {
+      const shape = shapesFor(STATES_MAP, picture.atlas)[named];
+      return { path: shape.path, name: shape.name, colors: colorsOf(named) };
+    }
   });
 
   /** The colors a piece could be, its own first. */
@@ -154,15 +164,20 @@
 
   const hitContext = document.createElement("canvas").getContext("2d");
 
-  /** The state at a place on the screen, null off every one. */
+  /** The state or county at a place on the screen, null off every one. */
   function indexAt(clientX: number, clientY: number): number | null {
     if (!frame || !hitContext) return null;
     const box = frame.getBoundingClientRect();
     const x = left + ((clientX - box.left) * width) / box.width;
     const y = top + ((clientY - box.top) * height) / box.height;
-    const index = piecePaths(STATES_MAP, picture.atlas).findIndex((path) =>
-      hitContext.isPointInPath(path, x, y),
-    );
+    const index =
+      picture.kind === "counties"
+        ? picture.atlas.outlines.findIndex((county) =>
+            containsPoint(county, x, y),
+          )
+        : piecePaths(STATES_MAP, picture.atlas).findIndex((path) =>
+            hitContext.isPointInPath(path, x, y),
+          );
     return index < 0 ? null : index;
   }
 
@@ -214,7 +229,7 @@
   onpointercancel={() => (touch = null)}
 />
 
-<!-- A map as an image to copy or save. The state pointed at is
+<!-- A map as an image to copy or save. The state or county pointed at is
      outlined and named over it, out of the picture and of the pointer's way. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
