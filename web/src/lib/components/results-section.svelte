@@ -4,9 +4,9 @@
   import ConsensusCompare from "#lib/components/consensus-compare.svelte";
   import OwnMapNote from "#lib/components/own-map-note.svelte";
   import ResultsView from "#lib/components/results-view.svelte";
-  import { readOwnAnswer } from "#lib/drafts.ts";
-  import { STATES_MAP } from "#lib/maps.ts";
+  import { loadOwnAnswer } from "#lib/own-answer.ts";
   import { backend, session } from "#lib/session.svelte.ts";
+  import type { PaintedMap } from "#lib/share.ts";
 
   let {
     account,
@@ -21,7 +21,15 @@
   let atlas = $state.raw<Atlas | null>(null);
   let answers = $state.raw<StoredAnswer[] | null>(null);
   let failure = $state("");
-  const mine = $derived(readOwnAnswer(account.uid, STATES_MAP));
+  // undefined while it isn't known; null when there is none.
+  let own = $state.raw<PaintedMap | null | "failed" | undefined>(undefined);
+  const mine = $derived(own === "failed" || own === undefined ? null : own);
+
+  $effect(() => {
+    loadOwnAnswer(account).then((loaded) => {
+      own = loaded;
+    });
+  });
 
   $effect(() => {
     loadAtlas()
@@ -63,11 +71,11 @@
 {/if}
 {#if failure}
   <p class="text-sm text-danger" role="alert">{failure}</p>
-{:else if atlas && answers !== null}
+{:else if atlas && answers !== null && own !== undefined}
   {#if mine}
     <ConsensusCompare drawing={{ kind: "states", atlas }} {answers} {mine} />
   {:else}
-    <OwnMapNote class="max-w-2xl" />
+    <OwnMapNote failed={own === "failed"} class="max-w-2xl" />
   {/if}
   <ResultsView drawing={{ kind: "states", atlas }} {answers} {mine} {onready} />
 {/if}

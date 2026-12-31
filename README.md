@@ -44,9 +44,10 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun export` | static site into `web/out/` |
 | `bun lint` | svelte-check, tsc and Biome |
 | `bun run test` | unit tests: the analysis, keeping a painter's map in view, and share links |
-| `bun rules` | Firestore rules and `set-admin` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
+| `bun rules` | Firestore rules, `set-admin` and `restore-own-answers` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
 | `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
+| `bun restore-own-answers` | tie the answers given before sharing to their accounts (`--write` to write); see below |
 | `bun bench 64 256 1024` | time the analysis against the number of answers |
 | `bun county-stats` | regenerate county land area and population from the Census |
 
@@ -120,6 +121,10 @@ Your own map is also kept in your browser's `localStorage`, under your uid, so t
 consensus. It never leaves the device. On another device the results show the consensus alone and a shared link's page only
 the shared map, each with a note that answers are anonymous and your map is in the browser you answered from.
 
+The answers given before sharing existed were tied back to their accounts, in `own/{uid}` (`{ record }`,
+readable only by that account, written by `bun restore-own-answers`), so their owners could share them: their results
+read it once and keep it in the browser from then on. Newer answers aren't tied to accounts.
+
 What this doesn't hide:
 
 - **The project owner.** Through the Firebase console or the Admin SDK the owner can read `meta/voted`, and
@@ -129,8 +134,8 @@ What this doesn't hide:
   arrive; the owner, watching `meta/voted` too, can pair each new key with each new answer.
 - **Recomputing keys.** The suffix is in the public client, so anyone with a list of Google account ids (the project
   owner, from Auth) can tell which accounts voted, though not what they answered.
-- **Firestore's own metadata.** Each document's update time is exact, and the project owner can line up
-  `meta/answers`' update history with Auth's last-sign-in times in the console or logs.
+- **Firestore's own metadata.** Each document's update time is exact, and the project owner can line up the update
+  history of `meta/answers` with Auth's last-sign-in times in the console or logs.
 - **Colors dealt.** The number of colors comes from a hash of the account's Google account id and a fixed suffix,
   which the rules check. Anyone with a list of Google account ids (the project owner, from Auth) can work out each
   account's number of colors, which narrows its answer down to the ones with that number.

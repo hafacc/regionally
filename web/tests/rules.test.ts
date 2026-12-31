@@ -411,4 +411,31 @@ describe("firestore rules", () => {
     await assertSucceeds(getDoc(doc(admin, "meta", "answers")));
     await assertFails(getDoc(doc(google("carol"), "meta", "answers")));
   });
+
+  it("lets only its own account read an answer tied back to it", async () => {
+    const record = encodeRecord({
+      id: "1",
+      colorCount: 2,
+      assignment: ASSIGNMENT,
+      day: utcDay(Date.now()),
+    });
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore() as unknown as Firestore, "own", "alice"),
+        { record },
+      );
+    });
+    const own = await assertSucceeds(
+      getDoc(doc(google("alice"), "own", "alice")),
+    );
+    expect(own.data()?.record).toBe(record);
+    // A uid with nothing tied to it reads as missing, not refused.
+    await assertSucceeds(getDoc(doc(google("bob"), "own", "bob")));
+    await assertFails(getDoc(doc(google("bob"), "own", "alice")));
+    await assertFails(getDoc(doc(google("admin", true), "own", "alice")));
+    await assertFails(getDoc(doc(signedOut(), "own", "alice")));
+    await assertFails(setDoc(doc(google("alice"), "own", "alice"), { record }));
+    await assertFails(setDoc(doc(google("bob"), "own", "bob"), { record }));
+    await assertFails(deleteDoc(doc(google("alice"), "own", "alice")));
+  });
 });

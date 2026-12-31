@@ -93,6 +93,10 @@ test("sign in, paint, submit once, see results, then admin", async ({
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const signIn = page.getByRole("button", { name: "Sign in with Google" });
   await expect(signIn).toBeEnabled();
+  await expect(
+    page.getByText("One answer per Google account.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("main")).not.toContainText(/stored|your name/);
   await expect(page.locator("select")).toHaveCount(0);
   await expect(page.getByRole("img")).toBeVisible();
   await page.screenshot({ path: `${SCREENSHOTS}/landing-desktop.png` });
@@ -438,6 +442,58 @@ for (const [which, saved] of [
   });
 }
 
+test("an answer tied back to the account comes back to the device", async ({
+  page,
+}) => {
+  const seeded = JSON.parse(
+    execFileSync("bun", [
+      fileURLToPath(new URL("camps.ts", import.meta.url)),
+    ]).toString(),
+  );
+  const assignment = THREE_REGIONS.slice(2);
+  const id = String(seeded.length + 1);
+  await page.goto("/");
+  await page.evaluate(
+    ([answers, ownRecord]) => {
+      localStorage.setItem("regionally:local:answers", answers);
+      localStorage.setItem(
+        "regionally:local:voters",
+        JSON.stringify(["local-user"]),
+      );
+      localStorage.setItem("regionally:local:account", "local-user");
+      localStorage.setItem("regionally:local:own", ownRecord);
+    },
+    [
+      JSON.stringify([
+        ...seeded,
+        { id, colorCount: 3, assignment, day: Date.UTC(2026, 10, 30) },
+      ]),
+      `${id}:3:${assignment}:20261130`,
+    ],
+  );
+  await page.reload();
+  await expect(
+    page.getByTestId("compare-card").getByTestId("agreement"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Share your map" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("compare-card")).not.toContainText("who you");
+  await expect(
+    page.getByRole("heading", { name: "Best split into 3 regions" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), OWN_ANSWER_KEY),
+  ).toBe(THREE_REGIONS);
+
+  // Kept on the device from then on.
+  await page.evaluate(() => localStorage.removeItem("regionally:local:own"));
+  await page.reload();
+  await expect(
+    page.getByTestId("compare-card").getByTestId("agreement"),
+  ).toBeVisible();
+});
+
 /** Check a picture on the shared map's page is a whole PNG of the usual size, and keep it. */
 async function checkPicture(
   page: Page,
@@ -682,6 +738,14 @@ test("someone who has answered sees a shared map beside theirs, drawn once", asy
     });
   });
   await seedAnswered(page);
+  // Kept only with the account, as for answers from before devices kept them.
+  await page.evaluate(
+    ([ownKey, digits]) => {
+      localStorage.removeItem(ownKey);
+      localStorage.setItem("regionally:local:own", `1:3:${digits}:20261130`);
+    },
+    [OWN_ANSWER_KEY, THREE_REGIONS.slice(2)],
+  );
   // Theirs with its last 10 states in the color before, and those two colors
   // the other way round.
   await page.goto("/share/#BMAqn4D_cGabWI");
@@ -836,6 +900,27 @@ test("someone who answered elsewhere is told why their map isn't here", async ({
     page.getByRole("link", { name: "Paint your own" }),
   ).toBeVisible();
   expect(await notesShown()).toEqual([]);
+
+  // Looking for it can fail, which says nothing about where the map is.
+  await page.evaluate(() =>
+    localStorage.setItem("regionally:local:voters", '["local-user"]'),
+  );
+  await page.addInitScript(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === "regionally:local:own") throw new Error("offline");
+      else return getItem.call(this, key);
+    };
+  });
+  for (const address of ["/share/#BMAqn4D_cGabWI", "/"]) {
+    // The same address again wouldn't load the page anew.
+    await page.goto("about:blank");
+    await page.goto(address);
+    await expect(note).toHaveText(
+      "Your map couldn't load. Reload to try again.",
+    );
+    expect(new Set(await notesShown()).size).toBe(1);
+  }
 });
 
 test("a mouse drag from off the states pans the map", async ({ page }) => {

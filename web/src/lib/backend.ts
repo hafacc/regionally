@@ -1,4 +1,4 @@
-import { MAX_COLORS, MIN_COLORS } from "./maps";
+import { MAX_COLORS, MIN_COLORS, STATES_MAP } from "./maps";
 
 /** Someone signed in. */
 export interface Account {
@@ -54,6 +54,11 @@ export interface Backend {
   ): Promise<void>;
   /** Every answer; only people who have voted, and admins, may read them. */
   answers(): Promise<StoredAnswer[]>;
+  /**
+   * The account's own answer, kept with the account only for the answers
+   * given before sharing existed (`own/{uid}`); null for the rest.
+   */
+  ownAnswer(account: Account): Promise<StoredAnswer | null>;
 }
 
 /**
@@ -143,4 +148,20 @@ export function decodeRecord(record: string): StoredAnswer | null {
 export function utcDay(millis: number): number {
   const date = new Date(millis);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+/** Whether a stored painting is one the painter could have made. */
+function paintingFits(assignment: string): boolean {
+  return (
+    /^[0-6]+$/.test(assignment) &&
+    assignment.length === STATES_MAP.pieceIds.length
+  );
+}
+
+/** The answers among a document's `records` that parse and fit the map. */
+export function answersInRecords(records: readonly unknown[]): StoredAnswer[] {
+  return records.flatMap((record) => {
+    const answer = typeof record === "string" ? decodeRecord(record) : null;
+    return answer && paintingFits(answer.assignment) ? [answer] : [];
+  });
 }

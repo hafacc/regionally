@@ -5,8 +5,7 @@
   import CompareCard from "#lib/components/compare-card.svelte";
   import MapImage from "#lib/components/map-image.svelte";
   import OwnMapNote from "#lib/components/own-map-note.svelte";
-  import { readOwnAnswer } from "#lib/drafts.ts";
-  import { STATES_MAP } from "#lib/maps.ts";
+  import { loadOwnAnswer } from "#lib/own-answer.ts";
   import { session } from "#lib/session.svelte.ts";
   import {
     compareMaps,
@@ -47,15 +46,22 @@
   const answered = $derived(
     session.ready && session.account !== null && session.voted,
   );
-  // The viewer's own map, null when this device has none.
-  const mine = $derived(
-    answered && session.account
-      ? readOwnAnswer(session.account.uid, STATES_MAP)
-      : null,
-  );
+  // The viewer's own map: undefined while it isn't known, null for none.
+  let own = $state.raw<PaintedMap | null | "failed" | undefined>(undefined);
+  const mine = $derived(own === "failed" || own === undefined ? null : own);
+  $effect(() => {
+    const account = session.account;
+    own = undefined;
+    if (!answered || !account) return;
+    loadOwnAnswer(account).then((loaded) => {
+      if (session.account?.uid === account.uid) own = loaded;
+    });
+  });
   // First drawn all at once, when it is known whether a second map goes
   // beside it; signing in later then adds that one without taking this down.
-  const known = $derived(atlas !== null && session.ready);
+  const known = $derived(
+    atlas !== null && session.ready && (!answered || own !== undefined),
+  );
   let drawn = $state(false);
   $effect(() => {
     if (known) drawn = true;
@@ -158,8 +164,8 @@
   {/if}
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
     {@render siteLink()}
-    {#if answered && !mine}
-      <OwnMapNote class="max-w-2xl min-w-72 flex-1" />
+    {#if answered && (own === null || own === "failed")}
+      <OwnMapNote failed={own === "failed"} class="max-w-2xl min-w-72 flex-1" />
     {:else if !answered}
       <p class="min-w-72 flex-1 text-sm text-muted">
         Divide the map yourself, and you'll see the consensus maps: the regions

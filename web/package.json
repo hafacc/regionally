@@ -18,12 +18,13 @@
     "fmt": "biome check --write",
     "lint": "svelte-kit sync && svelte-check --fail-on-warnings && tsc --noEmit && biome check",
     "test": "bun test tests/vi.test.ts tests/maps.test.ts tests/analysis.test.ts tests/share.test.ts tests/session.test.ts tests/vote.test.ts tests/viewport.test.ts",
-    "rules": "firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-regionally-rules 'bun test tests/rules.test.ts tests/set-admin.test.ts'",
+    "rules": "firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-regionally-rules 'bun test tests/rules.test.ts tests/set-admin.test.ts tests/restore-own-answers.test.ts'",
     "e2e": "playwright test -c e2e/playwright.config.ts",
     "county-stats": "bun run scripts/county-stats.ts",
     "bench": "bun run scripts/bench.ts",
     "dev:emulated": "firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-regionally 'VITE_EMULATORS=1 vite dev --port 3001 --strictPort'",
-    "set-admin": "bun run scripts/set-admin.ts"
+    "set-admin": "bun run scripts/set-admin.ts",
+    "restore-own-answers": "bun run scripts/restore-own-answers.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",

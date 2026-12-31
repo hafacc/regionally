@@ -12,9 +12,8 @@ import {
   runTransaction,
 } from "firebase/firestore";
 import type { Account, Backend, StoredAnswer } from "./backend";
-import { decodeRecord, encodeRecord, utcDay, voterKey } from "./backend";
+import { answersInRecords, encodeRecord, utcDay, voterKey } from "./backend";
 import { auth, db, errorCode } from "./firebase";
-import { STATES_MAP } from "./maps";
 
 /**
  * Firebase: Google sign-in, and answers kept apart from who gave them.
@@ -35,6 +34,10 @@ import { STATES_MAP } from "./maps";
  * land one by one could pair them. Signed-in people learn whether they've
  * voted by asking for `voters/{their key}`, which the rules allow only to
  * those whose key is in `meta/voted`.
+ *
+ * The answers given before sharing existed are also each tied to their
+ * account in `own/{uid}`, `{ record }`, readable only by that account and
+ * written only by `scripts/restore-own-answers.ts`.
  *
  * Admins carry an `admin: true` custom claim, set with
  * `scripts/set-admin.ts`.
@@ -80,13 +83,12 @@ export function firestoreBackend(): Backend {
     },
     async answers() {
       const snapshot = await getDoc(doc(db(), "meta", "answers"));
-      const records: unknown[] = snapshot.data()?.records ?? [];
-      return records.flatMap((record) => {
-        const answer = typeof record === "string" ? decodeRecord(record) : null;
-        return answer && answer.assignment.length === STATES_MAP.pieceIds.length
-          ? [answer]
-          : [];
-      });
+      return answersInRecords(snapshot.data()?.records ?? []);
+    },
+    async ownAnswer(account: Account) {
+      const snapshot = await getDoc(doc(db(), "own", account.uid));
+      const [answer] = answersInRecords([snapshot.data()?.record]);
+      return answer ?? null;
     },
   };
 }
