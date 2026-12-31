@@ -1,13 +1,19 @@
 /**
  * Synthetic answers for timing and testing the analysis: each paints 2 to 7
- * regions as the Voronoi cells of random states' or counties' centers, so they
- * disagree the way real answers might.
+ * regions as the Voronoi cells of random states' or counties' centers, or
+ * puts down 6 to 25 points of 2 to 7 colors at random places on the land, so
+ * they disagree the way real answers might.
  */
 
 import type { Topology } from "topojson-specification";
 import countyTopology from "us-atlas/counties-albers-10m.json";
+import nationTopology from "us-atlas/nation-albers-10m.json";
 import atlasTopology from "us-atlas/states-albers-10m.json";
 import type { WorkerAnswer } from "../src/lib/analysis/engine";
+import {
+  CONSENSUS_SPACING,
+  landSpots,
+} from "../src/lib/analysis/point-consensus";
 import {
   type Random,
   randomInt,
@@ -15,12 +21,15 @@ import {
 } from "../src/lib/analysis/random";
 import { countyPlaces } from "../src/lib/analysis/rasterize";
 import { buildAtlas, shapesFor } from "../src/lib/atlas";
+import { buildLandAtlas } from "../src/lib/land-atlas";
+import { buildLandGrid, cellCenter } from "../src/lib/land-grid";
 import {
   encodeAssignment,
   MAX_COLORS,
   MIN_COLORS,
   STATES_MAP,
 } from "../src/lib/maps";
+import { encodePoints } from "../src/lib/points";
 import type { VariantId } from "../src/lib/variants";
 
 /** Each state's center, in `STATES_MAP` order. */
@@ -53,18 +62,49 @@ export function voronoiAnswer(
   });
 }
 
+/** The points' land spots, where synthetic points go. */
+export const POINT_SPOTS = landSpots(
+  buildLandGrid(
+    buildLandAtlas(nationTopology as unknown as Topology).outlines,
+    CONSENSUS_SPACING,
+  ),
+);
+
+/** A points answer: 6 to 25 points of 2 to 7 colors, each color used, at random spots. */
+export function pointsAnswer(random: Random): string {
+  const colorCount =
+    MIN_COLORS + randomInt(random, MAX_COLORS - MIN_COLORS + 1);
+  const points = Array.from(
+    { length: 6 + randomInt(random, 20) },
+    (_, point) => {
+      const [x, y] = cellCenter(
+        POINT_SPOTS.grid,
+        POINT_SPOTS.cells[randomInt(random, POINT_SPOTS.cells.length)],
+      );
+      return {
+        x,
+        y,
+        color: point < colorCount ? point : randomInt(random, colorCount),
+      };
+    },
+  );
+  return encodePoints(points);
+}
+
 let countyCenters: [number, number][] | null = null;
 
 /** `count` synthetic answers to a map, numbered from 1, the same for the same `seed`. */
 export function syntheticAnswers(
-  variantId: VariantId,
+  variantId: VariantId | "points",
   count: number,
   seed = count,
 ): WorkerAnswer[] {
   const random = seededRandom(seed);
   return Array.from({ length: count }, (_, index) => {
     let assignment: string;
-    if (variantId === "counties") {
+    if (variantId === "points") {
+      assignment = pointsAnswer(random);
+    } else if (variantId === "counties") {
       countyCenters ??= countyPlaces(
         countyTopology as unknown as Topology,
       ).centroids;

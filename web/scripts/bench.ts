@@ -10,25 +10,39 @@
  * the fast method's search first), once with any move tried and once with
  * moves kept nearby, each on a fresh engine.
  *
+ * On the points: the time to the first result the page shows, the
+ * consensus for 4 regions from every answer, on a fresh engine, with each
+ * loss; then the time the rest of the tries take, and how far above the
+ * least any map could reach (`mixBound`) the median loss's best then is.
+ *
  * Answers are synthetic: each paints 2 to 7 regions as the Voronoi cells of
- * random states' or counties' centers, so they disagree the way real answers
- * might. Run from `web/` with `bun bench [counties] [counts...]`, e.g.
- * `bun bench 64 256 1024` or `bun bench counties 100 1000`.
+ * random states' or counties' centers, or as 2 to 7 colors of 6 to 25 points
+ * at random places on the land, so they disagree the way real answers might.
+ * Run from `web/` with `bun bench [counties|points] [counts...]`, e.g.
+ * `bun bench 64 256 1024` or `bun bench points 100 1000`.
  */
 
 import type { Topology } from "topojson-specification";
 import countyTopology from "us-atlas/counties-albers-10m.json";
 import { analysisMap, Engine } from "../src/lib/analysis/engine";
+import {
+  MIX_SAMPLE_SIZE,
+  POINTS_LOSS_KIND_IDS,
+  prepareMix,
+} from "../src/lib/analysis/point-consensus";
+import { PointsEngine, pointsLand } from "../src/lib/analysis/points-engine";
 import { seededRandom } from "../src/lib/analysis/random";
 import { countyPlaces } from "../src/lib/analysis/rasterize";
 import { Weighting } from "../src/lib/analysis/run";
-import { EXACT_SAMPLE_SIZE } from "../src/lib/analysis/sample";
+import { answerHash, EXACT_SAMPLE_SIZE } from "../src/lib/analysis/sample";
 import {
   emptySummary,
   foldAnswers,
   type PairSummary,
   shares,
 } from "../src/lib/analysis/summary";
+import { ALL_TRIES } from "../src/lib/consensus";
+import { loadLandAtlas } from "../src/lib/land-atlas";
 import {
   MAX_COLORS,
   MIN_COLORS,
@@ -37,6 +51,8 @@ import {
   WEIGHT_KIND_IDS,
   type WeightKind,
 } from "../src/lib/maps";
+import { decodePoints } from "../src/lib/points";
+import { mixBound } from "./mix-bound";
 import { syntheticAnswers, voronoiAnswer } from "./synthetic";
 
 const map = STATES_MAP;
@@ -46,6 +62,64 @@ const cpu = () => process.cpuUsage().user / 1000;
 const seconds = (millis: number) => (millis / 1000).toFixed(1);
 
 const [first, ...rest] = process.argv.slice(2);
+if (first === "points") {
+  const land = pointsLand(await loadLandAtlas());
+  for (const count of rest.length > 0 ? rest.map(Number) : [100, 1000]) {
+    const answers = syntheticAnswers("points", count);
+    for (const lossKind of POINTS_LOSS_KIND_IDS) {
+      const started = cpu();
+      let last = started;
+      let lastStage = "decode";
+      const stages: string[] = [];
+      const engine = new PointsEngine();
+      engine.compute(
+        land,
+        { answers, groupCount: 4, lossKind },
+        ({ doing }) => {
+          const [stage] = doing.split(":");
+          if (stage === lastStage) return;
+          const now = cpu();
+          stages.push(`${lastStage} ${seconds(now - last)}s`);
+          last = now;
+          lastStage = stage;
+        },
+      );
+      stages.push(`${lastStage} ${seconds(cpu() - last)}s`);
+      console.log(
+        [
+          `points ${lossKind} answers ${count}`,
+          ...stages,
+          `first result ${seconds(cpu() - started)}s`,
+        ].join(" | "),
+      );
+      const trying = cpu();
+      const best = engine.compute(land, {
+        answers,
+        groupCount: 4,
+        lossKind,
+        tries: ALL_TRIES[lossKind],
+      });
+      const more = seconds(cpu() - trying);
+      let above = "";
+      if (lossKind === "absolute" && best) {
+        // The answers the search read.
+        const read = answers
+          .toSorted(
+            (one, other) =>
+              answerHash(one.id, "points") - answerHash(other.id, "points"),
+          )
+          .slice(0, MIX_SAMPLE_SIZE)
+          .map(({ assignment }) => decodePoints(assignment) ?? []);
+        const bound = mixBound(prepareMix(land, read), 4);
+        above = ` | at most ${((best.loss / bound - 1) * 100).toFixed(1)}% above the best possible`;
+      }
+      console.log(
+        `points ${lossKind} answers ${count} | every try ${more}s more${above}`,
+      );
+    }
+  }
+  process.exit(0);
+}
 if (first === "counties") {
   const places = countyPlaces(countyTopology as unknown as Topology);
   const analyzed = await analysisMap(first, async () => places);

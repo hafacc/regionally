@@ -17,7 +17,7 @@
     "export": "vite build",
     "fmt": "biome check --write",
     "lint": "svelte-kit sync && svelte-check --fail-on-warnings && tsc --noEmit && biome check",
-    "test": "bun test tests/vi.test.ts tests/maps.test.ts tests/analysis.test.ts tests/share.test.ts tests/session.test.ts tests/vote.test.ts tests/brush.test.ts tests/consensus.test.ts tests/state-answers.test.ts tests/colors.test.ts tests/viewport.test.ts",
+    "test": "bun test tests/vi.test.ts tests/maps.test.ts tests/analysis.test.ts tests/share.test.ts tests/session.test.ts tests/vote.test.ts tests/brush.test.ts tests/field.test.ts tests/prune.test.ts tests/consensus.test.ts tests/points-consensus.test.ts tests/points-client.test.ts tests/state-answers.test.ts tests/colors.test.ts tests/viewport.test.ts",
     "rules": "firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-regionally-rules 'bun test tests/rules.test.ts tests/set-admin.test.ts tests/restore-own-answers.test.ts'",
     "e2e": "playwright test -c e2e/playwright.config.ts",
     "county-stats": "bun run scripts/county-stats.ts",

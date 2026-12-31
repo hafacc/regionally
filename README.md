@@ -65,12 +65,12 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun dev:emulated` | the site on the Auth and Firestore emulators, at <http://localhost:3001> (needs Java) |
 | `bun export` | static site into `web/out/` |
 | `bun lint` | svelte-check, tsc and Biome |
-| `bun run test` | unit tests: the analysis, the brush, keeping a painter's map in view, share links, states answers as answers to the other maps, and tests kept on the device |
+| `bun run test` | unit tests: the analysis, the brush and the points, keeping a painter's map in view, share links, leaving out points that don't show, states answers as answers to the other maps, and tests kept on the device |
 | `bun rules` | Firestore rules, `set-admin` and `restore-own-answers` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
 | `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones, a test on each of the admin page's inputs, and nothing of it for anyone else |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
 | `bun restore-own-answers` | tie the answers given before sharing to their accounts (`--write` to write); see below |
-| `bun bench 64 256 1024` | time the analysis against the number of answers; `bun bench counties 100 1000` times the first result the page shows |
+| `bun bench 64 256 1024` | time the analysis against the number of answers; `bun bench counties 100 1000` (or `points`) times the first result the page shows, and for the points how close the map found is to the best possible |
 | `bun county-stats` | regenerate county land area and population from the Census |
 
 ## Setup

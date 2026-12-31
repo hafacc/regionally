@@ -1,8 +1,23 @@
 import type { ComputeRequest, WorkerAnswer } from "./analysis/engine";
+import type { PointsLossKind } from "./analysis/point-consensus";
 import type { StoredAnswer } from "./backend";
 import type { WeightKind } from "./maps";
 import type { TestAnswer } from "./state-answers";
 import type { VariantId } from "./variants";
+
+/**
+ * How many times the points' search can start over with each loss; the map
+ * kept is the best of the tries made. Each
+ * starts first from points all over the land. The absolute loss's then
+ * starts from the answer closest to them all, with colors past k folded in.
+ * The squared loss's starts twice from each of the hashed sample's first four
+ * answers: as it is, folded too, and from a point where each of its own is,
+ * colored afresh.
+ */
+export const ALL_TRIES: Readonly<Record<PointsLossKind, number>> = {
+  absolute: 2,
+  squared: 9,
+};
 
 /**
  * What a map's results group sizes by unless an admin changes it: the
