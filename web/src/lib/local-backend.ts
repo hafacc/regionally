@@ -59,7 +59,15 @@ export function localBackend(): Backend {
     watchAccount(listener) {
       listeners.add(listener);
       listener(current());
-      return () => listeners.delete(listener);
+      // Signing in or out in another tab counts here too, as with Firebase.
+      const follow = (event: StorageEvent) => {
+        if (event.key === LOCAL_KEYS.account) listener(current());
+      };
+      window.addEventListener("storage", follow);
+      return () => {
+        listeners.delete(listener);
+        window.removeEventListener("storage", follow);
+      };
     },
     async signIn() {
       localStorage.setItem(LOCAL_KEYS.account, LOCAL_UID);

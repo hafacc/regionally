@@ -8,7 +8,13 @@ results, and every later visit goes straight to them: for each number of regions
 the ways to divide the states that sit closest to all the answers, best first. Pick one to see it on the big map.
 On the device you answered from, your map sits beside the consensus for as many regions as you had colors,
 recolored to match yours as closely as it can, with how many states agree; the results open on that number of regions,
-in your colors.
+in your colors. **Share your map** copies a link to it, or on a phone opens the share sheet with that link. The link,
+`/share/#<code>`, keeps the map after the `#`, so it never reaches a server, and shows it to anyone, signed in or not,
+as an image to copy or save, without the consensus. Someone signed in who has answered sees it beside their own
+map, recolored to match, also when the two are the same, with how many states agree once the map with more regions
+merges some to have as many as the other. Pointing at a state, or tapping it, outlines and names it on both.
+The code is the states' colors, in sorted-FIPS order, read as one number in base k (k colors) and written in
+URL-safe base64: 9 characters for 2 colors, then 14, 17, 20, 22, and 24 for 7. Its length says how many colors there are.
 Results are only shown to people who have answered, so they can't sway an answer.
 
 Admins also see every answer (as a small map with its number of colors and day) and can switch the results to the
@@ -37,7 +43,7 @@ writes the static site, which talks to the `regionally-hafa` project, to `web/ou
 | `bun dev:emulated` | the site on the Auth and Firestore emulators, at <http://localhost:3001> (needs Java) |
 | `bun export` | static site into `web/out/` |
 | `bun lint` | svelte-check, tsc and Biome |
-| `bun run test` | unit tests: the analysis, keeping a painter's map in view, and comparing maps |
+| `bun run test` | unit tests: the analysis, keeping a painter's map in view, and share links |
 | `bun rules` | Firestore rules and `set-admin` tests, on the emulators (needs Java, e.g. `brew install openjdk`) |
 | `bun e2e` | in Chrome, on a static build kept in the browser: the whole flow on desktop and on phones |
 | `bun set-admin <email or uid>` | make an account an admin (`--remove` to undo); see below |
@@ -111,8 +117,8 @@ through. A signed-in person learns whether they've voted by reading `voters/{the
 the rules allow only when the key is in `meta/voted`; nobody else's key is shown.
 
 Your own map is also kept in your browser's `localStorage`, under your uid, so the results can set it beside the
-consensus. It never leaves the device. On another device the results show the consensus alone, with a note that answers
-are anonymous and your map is in the browser you answered from.
+consensus. It never leaves the device. On another device the results show the consensus alone and a shared link's page only
+the shared map, each with a note that answers are anonymous and your map is in the browser you answered from.
 
 What this doesn't hide:
 
@@ -128,6 +134,8 @@ What this doesn't hide:
 - **Colors dealt.** The number of colors comes from a hash of the account's Google account id and a fixed suffix,
   which the rules check. Anyone with a list of Google account ids (the project owner, from Auth) can work out each
   account's number of colors, which narrows its answer down to the ones with that number.
+- **Shared links.** A link holds the sharer's map, so anyone who gets it and can read the answers can tell which
+  answer is the sharer's.
 - **Size.** Each of `meta/answers` and `meta/voted` is one document, capped at 1 MiB by Firestore. A record or a key
   takes about 70 bytes, so both fill up at about 14,000 answers. At the cap every vote is refused, and the paint page
   says the answer store is full; going further would mean splitting the records over more documents. Votes are also

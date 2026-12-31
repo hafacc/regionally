@@ -7,7 +7,7 @@
   import PaintView from "#lib/components/paint-view.svelte";
   import ResultsSection from "#lib/components/results-section.svelte";
   import { session } from "#lib/session.svelte.ts";
-  import { SITE_TITLE } from "#lib/site.ts";
+  import { SITE_TITLE, SITE_URL } from "#lib/site.ts";
   import { browser } from "$app/env";
 
   // The one page: sign-in, then painting, then the results, with the admin
@@ -50,6 +50,8 @@
 
 <svelte:head>
   <title>{TITLES[view]}</title>
+  <link rel="canonical" href="{SITE_URL}/">
+  <meta property="og:url" content="{SITE_URL}/">
 </svelte:head>
 
 {#if !loaded}

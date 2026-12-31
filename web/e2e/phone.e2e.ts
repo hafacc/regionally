@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { GOOGLE_ID_KEY, googleIdDealt } from "./accounts.ts";
+import { COLORADO, GULF, placeOn } from "./shared-map.ts";
 import { gesture, type Point } from "./touch.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
@@ -393,4 +394,89 @@ test("a draft using more colors than were dealt is dropped", async ({
     .getByRole("button")
     .count();
   expect(colors).toBe(2);
+});
+
+test("a tap names a state on both shared maps, a hold or a scroll doesn't", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const mine = `3-${"0".repeat(20)}${"1".repeat(20)}${"2".repeat(10)}`;
+    localStorage.setItem("regionally:local:voters", '["local-user"]');
+    localStorage.setItem("regionally:local:account", "local-user");
+    localStorage.setItem("regionally:answer:local-user:states", mine);
+  });
+  await page.goto("/share/#BMAqn4D_cGabWI");
+  const pictures = page.getByRole("img");
+  const names = page.getByTestId("named");
+  await expect(pictures).toHaveCount(2);
+  const height = await page.evaluate(() => document.body.scrollHeight);
+
+  for (const tapped of [pictures.first(), pictures.last()]) {
+    await page.touchscreen.tap(...(await placeOn(tapped, ...COLORADO)));
+    await expect(names).toHaveText([/Colorado/, /Colorado/]);
+    await expect(page.locator("[data-highlight]")).toHaveCount(4);
+    await page.touchscreen.tap(...(await placeOn(tapped, ...GULF)));
+    await expect(names).toHaveCount(0);
+  }
+  await page.touchscreen.tap(...(await placeOn(pictures.first(), ...COLORADO)));
+  await expect(names).toHaveCount(2);
+  expect(await page.evaluate(() => document.body.scrollHeight)).toBe(height);
+  await page.screenshot({ path: `${SCREENSHOTS}/share-phone.png` });
+
+  // Off the maps, too.
+  await page.getByRole("heading", { level: 1 }).tap();
+  await expect(names).toHaveCount(0);
+
+  // Holding opens the image's own menu, which nothing here prevents.
+  expect(
+    await pictures
+      .first()
+      .evaluate((image) =>
+        image.dispatchEvent(
+          new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+        ),
+      ),
+  ).toBe(true);
+  const [holdX, holdY] = await placeOn(pictures.first(), ...COLORADO);
+  const client = await page.context().newCDPSession(page);
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: holdX, y: holdY }],
+  });
+  await page.waitForTimeout(700);
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await page.waitForTimeout(200);
+  await expect(names).toHaveCount(0);
+
+  // A finger dragged over a map scrolls the page.
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.setViewportSize({ width: 412, height: 600 });
+  const from = await placeOn(pictures.first(), ...COLORADO);
+  await gesture(page, [[from, [from[0], from[1] - 200]]]);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(10);
+  await expect(names).toHaveCount(0);
+});
+
+test("a shared map fits a phone either way up, and its states highlight", async ({
+  page,
+}) => {
+  await page.goto("/share/#BMAqn4D_cGabWI");
+  for (const part of [
+    page.getByRole("img"),
+    page.getByRole("link", { name: "Paint your own" }),
+    page.getByText("Divide the map yourself"),
+  ])
+    await expect(part).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 839, height: 412 });
+  await page.goto("/share/#BMAqn4D_cGabWI");
+  const picture = page.getByRole("img");
+  await expect(picture).toHaveCount(1);
+  await page.touchscreen.tap(...(await placeOn(picture, ...COLORADO)));
+  await expect(page.getByTestId("named")).toContainText("Colorado");
+  expect(await overflows(page)).toBe(false);
+  await page.screenshot({ path: `${SCREENSHOTS}/share-phone-side.png` });
 });

@@ -24,7 +24,7 @@ function chooseBackend(): Backend {
 
 /** Who is signed in on this device, and where they stand. */
 class Session {
-  /** Whether sign-in and status have been worked out; until then wait. */
+  /** Whether sign-in and the account's vote are known; until then wait. */
   ready = $state(false);
   /** The signed-in account, if any. */
   account = $state.raw<Account | null>(null);
