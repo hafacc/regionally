@@ -49,10 +49,10 @@
   {@html jsonLd}
 </svelte:head>
 
-<!-- While painting on a phone, the page is exactly the screen tall and the
-     map takes what the rest leaves, like an app, so nothing scrolls. -->
+<!-- While painting, the map takes the height the rest leaves of the screen;
+     on a phone the page is exactly that tall, like an app, so nothing scrolls. -->
 <div
-  class="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 pb-8 phone:has-[[data-paint-app]]:h-dvh phone:has-[[data-paint-app]]:pb-3"
+  class="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 pb-8 has-[[data-paint-app]]:pb-4 phone:has-[[data-paint-app]]:h-dvh phone:has-[[data-paint-app]]:pb-3"
 >
   <header
     class="flex h-12 shrink-0 items-center justify-between gap-4 sm:h-16 short:h-10"

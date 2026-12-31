@@ -26,7 +26,7 @@ export default defineConfig({
     },
     {
       name: "phone",
-      testMatch: "phone.e2e.ts",
+      testMatch: ["phone.e2e.ts", "fit-phone.e2e.ts"],
       use: { ...devices["Pixel 7"], channel: "chrome" },
     },
   ],

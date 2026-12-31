@@ -200,6 +200,40 @@ test("one finger from off the states pans the map", async ({ page }) => {
   await expect(page.getByTestId("named")).toHaveCount(1);
 });
 
+test("a phone on its side puts the tools beside the map", async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  await signIn(page, 7);
+  const map = page.locator("svg[role=application]");
+  const parts = [
+    map,
+    page.getByRole("button", { name: "Submit" }),
+    page.getByRole("button", { name: "How to paint" }),
+    ...["Paint", "Move", "Undo", "Clear", "Zoom in", "Zoom out", "Fit"].map(
+      (name) => page.getByRole("button", { name, exact: true }),
+    ),
+  ];
+  for (const part of parts) await expect(part).toBeInViewport({ ratio: 1 });
+  const colors = page
+    .getByRole("toolbar", { name: "Colors" })
+    .getByRole("button");
+  await expect(colors).toHaveCount(7);
+  for (const color of await colors.all()) {
+    await expect(color).toBeInViewport({ ratio: 1 });
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(
+    375,
+  );
+  expect(await overflows(page)).toBe(false);
+  // The map gets most of the height, the rails beside it.
+  const box = await map.boundingBox();
+  expect(box?.height ?? 0).toBeGreaterThan(300);
+  const submit = await page
+    .getByRole("button", { name: "Submit" })
+    .boundingBox();
+  expect(submit?.x ?? 0).toBeGreaterThan((box?.x ?? 0) + (box?.width ?? 0));
+  await page.screenshot({ path: `${SCREENSHOTS}/painting-phone-side.png` });
+});
+
 test("the whole flow fits a 375x667 phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto("/");

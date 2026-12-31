@@ -1,8 +1,12 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { type Atlas, shapesFor } from "../atlas";
   import type { MapInfo } from "../maps";
   import { GROUP_NAMES, groupFill, UNPAINTED } from "../palette";
   import { Viewport } from "../viewport.svelte";
+  import EditTools from "./edit-tools.svelte";
+  import PainterFrame from "./painter-frame.svelte";
+  import Segmented from "./segmented.svelte";
 
   /** What a pointer drag on the map does. */
   type Tool = "paint" | "move";
@@ -14,6 +18,9 @@
     colors = $bindable(),
     onchange,
     notice = "",
+    actions,
+    help,
+    helpText,
   }: {
     /** The map being painted. */
     map: MapInfo;
@@ -27,6 +34,12 @@
     onchange: () => void;
     /** A message shown over the top of the map, if not empty. */
     notice?: string;
+    /** Shown above the tools on a phone on its side, where nothing sits above the map. */
+    actions?: Snippet;
+    /** Shown after the colors on a phone on its side. */
+    help?: Snippet;
+    /** Put over the map, whose box it is to stay in. */
+    helpText?: Snippet;
   } = $props();
 
   /** How long `showMissing` blinks what's missing, in ms. */
@@ -221,80 +234,25 @@
       }, FLASH_MILLIS);
     });
   }
-
-  const quiet =
-    "h-9 rounded-full bg-surface-muted px-3.5 text-sm font-semibold text-text hover:bg-surface-hover disabled:opacity-40";
 </script>
 
-<div class="flex flex-col gap-2.5 phone:min-h-0 phone:flex-1">
-  <div
-    class="flex shrink-0 flex-wrap gap-1.5"
-    role="toolbar"
-    aria-label="Colors"
-  >
-    {#each usedCounts as count, color (color)}
-      <button
-        type="button"
-        class="flex h-9 items-center gap-1.5 rounded-full border-2 py-1 pr-3 pl-1.5 text-sm font-semibold {flashing &&
-        count === 0
-          ? "flash-unused"
-          : ""} {activeColor === color
-          ? "border-text bg-surface"
-          : "border-transparent bg-surface-muted hover:bg-surface-hover"}"
-        aria-pressed={activeColor === color}
-        onclick={() => (activeColor = color)}
-      >
-        <span
-          class="h-5 w-5 rounded-full"
-          style:background-color={groupFill(color)}
-        ></span>
-        {GROUP_NAMES[color]}
-        <span class="font-normal text-muted tabular-nums">{count}</span>
-      </button>
-    {/each}
-  </div>
-
-  <!-- On a short, wide screen the map shrinks so the tools stay in view; on a
-       phone it takes all the height the rest leaves. -->
-  <div
-    class="relative aspect-[975/690] w-full max-w-[calc((100dvh-17rem)*1.41)] min-w-72 self-center overflow-hidden rounded-2xl bg-surface-muted phone:aspect-auto phone:min-h-0 phone:max-w-none phone:flex-1"
-    bind:clientWidth={viewport.boxWidth}
-    bind:clientHeight={viewport.boxHeight}
-  >
-    <!-- On the map, so it's in view wherever the map is; it never blocks a tap. -->
-    <!-- Always displayed, even empty, so screen readers announce what fills it. -->
-    <p
-      class="pointer-events-none absolute top-1.5 left-1/2 z-10 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 text-center text-xs font-semibold text-danger sm:text-sm"
-      role="status"
-      data-testid="missing"
-    >
-      {#if notice}
-        <span
-          class="inline-block rounded-full bg-surface/95 px-3 py-1 shadow-sm"
-        >
-          {notice}
-        </span>
-      {/if}
-    </p>
-    <!-- Over the corner of the map above Maine, where there is no land. -->
-    {#if named !== null && shapes[named] && !notice}
-      <p
-        class="pointer-events-none absolute top-1.5 right-2 z-10 flex items-center gap-1.5 rounded-full bg-surface/90 px-2.5 py-1 text-sm text-muted shadow-sm"
-        data-testid="named"
-      >
-        <span
-          class="h-3 w-3 rounded-full"
-          style:background-color={groupFill(colors[named])}
-        ></span>
-        <span>
-          <span class="font-semibold text-text">{shapes[named].name}</span>
-          ·
-          {colors[named] === UNPAINTED
-            ? "not painted"
-            : GROUP_NAMES[colors[named]]}
-        </span>
-      </p>
-    {/if}
+<PainterFrame
+  {viewport}
+  counts={usedCounts}
+  active={activeColor}
+  {flashing}
+  onpick={(color) => (activeColor = color)}
+  named={named !== null && shapes[named]
+    ? { name: shapes[named].name, color: colors[named] }
+    : null}
+  nameInRail
+  {notice}
+  {announcement}
+  {actions}
+  {help}
+  {helpText}
+>
+  {#snippet map()}
     <svg
       bind:this={svg}
       class="absolute inset-0 block h-full w-full touch-none select-none {tool ===
@@ -367,71 +325,23 @@
         />
       {/if}
     </svg>
-  </div>
-
-  <!-- Each group of tools wraps as a whole, so no line ends in a divider. -->
-  <div
-    class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2"
-    role="toolbar"
-    aria-label="Tools"
-  >
-    <div class="flex rounded-full bg-surface-muted p-0.5">
-      {#each [
+  {/snippet}
+  {#snippet tools()}
+    <Segmented
+      label="Tool"
+      place="tools"
+      choices={[
         ["paint", "Paint"],
         ["move", "Move"],
-      ] as const as [value, label] (value)}
-        <button
-          type="button"
-          class="h-8 rounded-full px-3.5 text-sm font-semibold {tool === value
-            ? "bg-accent text-on-accent"
-            : "text-text hover:bg-surface-hover"}"
-          aria-pressed={tool === value}
-          onclick={() => (tool = value)}
-        >
-          {label}
-        </button>
-      {/each}
-    </div>
-    <div class="flex gap-1.5">
-      <button
-        type="button"
-        class={quiet}
-        disabled={history.length === 0}
-        onclick={undo}
-      >
-        Undo
-      </button>
-      <button
-        type="button"
-        class={quiet}
-        disabled={painted === 0}
-        onclick={clearAll}
-      >
-        Clear
-      </button>
-    </div>
-    <div class="flex gap-1.5">
-      <button
-        type="button"
-        class="{quiet} w-9 px-0 text-base"
-        aria-label="Zoom in"
-        onclick={() => viewport.zoom(1.5)}
-      >
-        +
-      </button>
-      <button
-        type="button"
-        class="{quiet} w-9 px-0 text-base"
-        aria-label="Zoom out"
-        onclick={() => viewport.zoom(1 / 1.5)}
-      >
-        −
-      </button>
-      <button type="button" class={quiet} onclick={() => viewport.goHome()}>
-        Fit
-      </button>
-    </div>
-  </div>
-
-  <p class="sr-only" aria-live="polite">{announcement}</p>
-</div>
+      ]}
+      bind:value={tool}
+    />
+    <EditTools
+      {viewport}
+      canUndo={history.length > 0}
+      canClear={painted > 0}
+      onundo={undo}
+      onclear={clearAll}
+    />
+  {/snippet}
+</PainterFrame>
