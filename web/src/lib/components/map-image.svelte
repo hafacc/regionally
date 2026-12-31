@@ -48,6 +48,7 @@
 
   let frame: HTMLDivElement | undefined = $state();
   let stage: HTMLDivElement | undefined = $state();
+  let image: HTMLImageElement | undefined = $state();
   let outline: SVGGElement | undefined = $state();
   let nameTag: HTMLParagraphElement | undefined = $state();
   let source = $state("");
@@ -79,8 +80,9 @@
     return () => query.removeEventListener("change", bump);
   });
 
-  // The map is up at once, as the canvas it was drawn on, over the picture
-  // before it; the image, which can be saved, takes its place once encoded.
+  // The map is up at once, as the canvas it was drawn on, which hides the
+  // picture before it; the image, which can be saved, takes its place once
+  // decoded, in one frame, since each would show through the other.
   let shown = "";
   $effect(() => {
     void scheme;
@@ -102,20 +104,14 @@
     failure = "";
     untrack(() => onshown?.());
     const encode = async () => {
-      const next = URL.createObjectURL(await encodePng(canvas));
-      const decoded = new Image();
-      decoded.src = next;
-      await decoded.decode();
-      if (live) {
-        const before = shown;
-        shown = next;
-        source = next;
-        await tick();
-        URL.revokeObjectURL(before);
-        canvas.remove();
-      } else {
-        URL.revokeObjectURL(next);
-      }
+      const png = await encodePng(canvas);
+      if (!live) return;
+      URL.revokeObjectURL(shown);
+      shown = URL.createObjectURL(png);
+      source = shown;
+      await tick();
+      await image?.decode();
+      if (live) canvas.remove();
     };
     encode().catch((error) => {
       console.warn("map image", error);
@@ -229,10 +225,16 @@
   onpointermove={onHover}
   onpointerleave={onLeave}
 >
+  <div bind:this={stage} class="peer absolute inset-0 empty:hidden"></div>
   {#if source}
-    <img class="block h-full w-full" src={source} alt={label} decoding="sync">
+    <img
+      bind:this={image}
+      class="block h-full w-full peer-not-empty:invisible"
+      src={source}
+      alt={label}
+      decoding="sync"
+    >
   {/if}
-  <div bind:this={stage} class="absolute inset-0 empty:hidden"></div>
   {#if failure}
     <p
       class="absolute inset-x-4 top-1/2 -translate-y-1/2 text-center text-sm text-danger"
