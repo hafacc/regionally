@@ -9,7 +9,6 @@
     SITE_JSON_LD,
     SITE_NAME,
     SITE_TITLE,
-    SITE_URL,
   } from "#lib/site.ts";
 
   let { children } = $props();
@@ -31,9 +30,7 @@
   <title>{SITE_TITLE}</title>
   <meta name="description" content={SITE_DESCRIPTION}>
   <link rel="icon" href="{BASE_PATH}/icon.svg">
-  <link rel="canonical" href="{SITE_URL}/">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="{SITE_URL}/">
   <meta property="og:site_name" content={SITE_NAME}>
   <meta property="og:title" content={SITE_TITLE}>
   <meta property="og:description" content={SITE_DESCRIPTION}>

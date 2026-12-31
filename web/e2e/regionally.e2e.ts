@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { GOOGLE_ID_KEY, googleIdDealt } from "./accounts.ts";
+import { COLORADO, GULF, placeOn } from "./shared-map.ts";
 
 const SCREENSHOTS = "node_modules/.cache/regionally-e2e";
 
@@ -316,8 +318,14 @@ test("sign in, paint, submit once, see results, then admin", async ({
   ).toBeVisible();
 });
 
+/** What a stubbed `navigator.share` was given. */
+type SharingWindow = Window & { shareCalls: ShareData[] };
+
 /** A map with 3 colors, as the device keeps it. */
 const THREE_REGIONS = `3-${"0".repeat(20)}${"1".repeat(20)}${"2".repeat(10)}`;
+
+/** The same map as a link holds it. */
+const THREE_REGIONS_CODE = "AAAAAAXaDh5a-w";
 
 /**
  * Sign in as someone who has answered, on this device, with
@@ -430,6 +438,346 @@ for (const [which, saved] of [
   });
 }
 
+/** Check a picture on the shared map's page is a whole PNG of the usual size, and keep it. */
+async function checkPicture(
+  page: Page,
+  picture: Locator,
+  name: string,
+): Promise<void> {
+  await expect(picture).toBeVisible();
+  await expect(page.getByText("Download image")).toHaveCount(0);
+  const { size, dataUrl } = await picture.evaluate(
+    async (image: HTMLImageElement) => {
+      await image.decode();
+      const blob = await (await fetch(image.src)).blob();
+      return {
+        size: [image.naturalWidth, image.naturalHeight],
+        dataUrl: await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.readAsDataURL(blob);
+        }),
+      };
+    },
+  );
+  expect(size).toEqual([2460, 1452]);
+  expect(dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+  writeFileSync(
+    `${SCREENSHOTS}/${name}.png`,
+    Buffer.from(dataUrl.split(",")[1], "base64"),
+  );
+}
+
+/** Keep what `navigator.share` is given, on a touch screen or not. */
+async function stubShareSheet(
+  page: Page,
+  touch: boolean,
+  failure?: string,
+): Promise<void> {
+  await page.addInitScript(
+    ([coarse, errorName]) => {
+      const calls: ShareData[] = [];
+      Object.assign(window, { shareCalls: calls });
+      Object.defineProperty(navigator, "share", {
+        value: async (data: ShareData) => {
+          calls.push(data);
+          if (errorName) throw new DOMException("refused", errorName);
+        },
+      });
+      const original = window.matchMedia.bind(window);
+      window.matchMedia = (query) =>
+        query === "(pointer: coarse)"
+          ? original(coarse ? "all" : "not all")
+          : original(query);
+    },
+    [touch, failure] as const,
+  );
+}
+
+function shareCalls(page: Page): Promise<ShareData[]> {
+  return page.evaluate(() => (window as unknown as SharingWindow).shareCalls);
+}
+
+test("sharing copies just the link, even with a share sheet on a desktop", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await stubShareSheet(page, false);
+  await seedAnswered(page);
+  await page.getByRole("button", { name: "Share your map" }).click();
+  await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const link = `${new URL(page.url()).origin}/share/#${THREE_REGIONS_CODE}`;
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+  expect(await shareCalls(page)).toEqual([]);
+  await expect(
+    page.getByRole("button", { name: "Share your map" }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: `${SCREENSHOTS}/share-row-desktop.png`,
+    fullPage: true,
+  });
+  await expect(page.getByText("Download image")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "View it" })).toHaveCount(0);
+
+  // Opening it, they see it beside their own, though it is the same.
+  await page.goto(link);
+  await expect(page).toHaveURL(link);
+  await expect(
+    page.getByRole("heading", {
+      name: "The US in 3 regions",
+    }),
+  ).toBeVisible();
+  await expect(page.getByTestId("shared-agreement")).toHaveText(
+    "These are the same regions as yours.",
+  );
+  await expect(
+    page.getByRole("img", { name: "A map of your 3 regions" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("img", {
+      name: "A map of their 3 regions, in your colors",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "See your results" }),
+  ).toBeVisible();
+  await expect(page.getByText("Divide the map yourself")).toHaveCount(0);
+});
+
+test("on a touch screen, the share sheet gets only the link", async ({
+  page,
+}) => {
+  await stubShareSheet(page, true, "AbortError");
+  await seedAnswered(page);
+  await page.getByRole("button", { name: "Share your map" }).click();
+  await expect.poll(async () => (await shareCalls(page)).length).toBe(1);
+  expect(await shareCalls(page)).toEqual([
+    { url: `${new URL(page.url()).origin}/share/#${THREE_REGIONS_CODE}` },
+  ]);
+  // Closing the sheet leaves it at that.
+  await expect(page.getByRole("button", { name: "Link copied" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByLabel("Link to your map")).toHaveCount(0);
+});
+
+test("the link is copied when the share sheet fails, or shown when copying does", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await stubShareSheet(page, true, "NotAllowedError");
+  await seedAnswered(page);
+  const link = `${new URL(page.url()).origin}/share/#${THREE_REGIONS_CODE}`;
+  await page.getByRole("button", { name: "Share your map" }).click();
+  await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+
+  await page.evaluate(() =>
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      value: () => Promise.reject(new DOMException("no", "NotAllowedError")),
+    }),
+  );
+  await page.getByRole("button", { name: "Share your map" }).click();
+  const field = page.getByLabel("Link to your map");
+  await expect(field).toHaveValue(link);
+  await field.focus();
+  expect(await page.evaluate(() => String(getSelection()))).toBe(link);
+});
+
+test("a shared link shows the map to anyone", async ({ page }) => {
+  await page.goto(`/share/#${THREE_REGIONS_CODE}`);
+  await expect(
+    page.getByRole("heading", {
+      name: "The US in 3 regions",
+    }),
+  ).toBeVisible();
+  const picture = page.getByRole("img");
+  await expect(picture).toHaveCount(1);
+  await expect(picture).toHaveAccessibleName(
+    "A map of the US divided into 3 regions",
+  );
+  await expect(page.getByTestId("shared-intro")).toHaveText(
+    "The person who shared this had to divide the map into 3 regions. These are the regions they picked.",
+  );
+  await expect(page.getByText("Divide the map yourself")).toContainText(
+    "you'll see the consensus maps",
+  );
+  await expect(
+    page.getByRole("link", { name: "Paint your own" }),
+  ).toBeVisible();
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
+    "content",
+    "noindex",
+  );
+  await page.screenshot({ path: `${SCREENSHOTS}/share-page-desktop.png` });
+  await checkPicture(page, picture, "share-page-image");
+
+  // Pointing at a state outlines and names it, over the image rather than in
+  // its way, and moves nothing.
+  const outline = page.locator("[data-highlight]");
+  const before = await picture.boundingBox();
+  await page.mouse.move(...(await placeOn(picture, ...COLORADO)));
+  await expect(page.getByTestId("named")).toContainText("Colorado");
+  await expect(outline).toHaveCount(2);
+  expect(await picture.boundingBox()).toEqual(before);
+  expect(
+    await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.tagName,
+      await placeOn(picture, ...COLORADO),
+    ),
+  ).toBe("IMG");
+  await page.mouse.move(...(await placeOn(picture, ...GULF)));
+  await expect(outline).toHaveCount(0);
+  await page.mouse.move(...(await placeOn(picture, ...COLORADO)));
+  await expect(outline).toHaveCount(2);
+  await page.mouse.move(5, 5);
+  await expect(page.getByTestId("named")).toHaveCount(0);
+  await expect(outline).toHaveCount(0);
+
+  // An early answer could leave a color out: here 2 of 3 are used.
+  await page.goto("/");
+  await page.goto(`/share/#${"A".repeat(THREE_REGIONS_CODE.length - 1)}B`);
+  await expect(
+    page.getByRole("heading", {
+      name: "The US in 2 regions",
+    }),
+  ).toBeVisible();
+  await expect(page.getByTestId("shared-intro")).toHaveText(
+    "The person who shared this had 3 colors to divide the map with, and used 2. These are the regions they picked.",
+  );
+
+  // Cut short, as links were once written, and all one color.
+  for (const broken of [
+    THREE_REGIONS_CODE.slice(0, -1),
+    THREE_REGIONS,
+    "A".repeat(THREE_REGIONS_CODE.length),
+  ]) {
+    await page.goto("/");
+    await page.goto(`/share/#${broken}`);
+    await expect(
+      page.getByRole("heading", { name: "This link is broken" }),
+    ).toBeVisible();
+  }
+});
+
+test("someone who has answered sees a shared map beside theirs, drawn once", async ({
+  page,
+}) => {
+  // Every layout the page shows as it loads: its title and how many maps.
+  await page.addInitScript(() => {
+    const layouts: string[] = [];
+    Object.assign(window, { layouts });
+    const look = () => {
+      const title = document.querySelector("h1")?.textContent?.trim();
+      const maps = document.querySelectorAll("main [data-map-image]").length;
+      const layout = `${title}: ${maps}`;
+      if (title && layouts.at(-1) !== layout) layouts.push(layout);
+    };
+    new MutationObserver(look).observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
+  await seedAnswered(page);
+  // Theirs with its last 10 states in the color before, and those two colors
+  // the other way round.
+  await page.goto("/share/#BMAqn4D_cGabWI");
+  const compare = page.getByTestId("compare-card");
+  await expect(
+    page.getByRole("heading", {
+      name: "The US in 2 regions",
+    }),
+  ).toBeVisible();
+  await expect(page.getByTestId("shared-agreement")).toHaveText(
+    "Merge your 3 regions into 2, and you agree on 50 of 50 states.",
+  );
+  await expect(
+    compare.getByRole("img", { name: "A map of your 3 regions" }),
+  ).toBeVisible();
+  await expect(
+    compare.getByRole("img", {
+      name: "A map of their 2 regions, in your colors",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "See your results" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { layouts: string[] }).layouts,
+    ),
+  ).toEqual(["The US in 2 regions: 2"]);
+  await page.screenshot({ path: `${SCREENSHOTS}/share-compare-desktop.png` });
+  const pictures = compare.getByRole("img");
+  await checkPicture(page, pictures.first(), "share-compare-mine");
+  await checkPicture(page, pictures.last(), "share-compare-shared");
+
+  // Pointing at a state on either map outlines and names it on both.
+  for (const pointedAt of [pictures.first(), pictures.last()]) {
+    await page.mouse.move(...(await placeOn(pointedAt, ...COLORADO)));
+    await expect(page.getByTestId("named")).toHaveText([
+      /Colorado/,
+      /Colorado/,
+    ]);
+    const outlined = await page
+      .locator("[data-highlight]")
+      .evaluateAll((paths) =>
+        paths.map((path) => path.getAttribute("data-highlight")),
+      );
+    expect(outlined).toHaveLength(4);
+    expect(new Set(outlined).size).toBe(1);
+    await page.mouse.move(5, 5);
+    await expect(page.locator("[data-highlight]")).toHaveCount(0);
+  }
+  await expect(compare.locator("figcaption")).toHaveText([
+    "Your 3 regions",
+    "Their 2 regions, in your colors",
+  ]);
+
+  // Theirs with 9 of its first 20 states, Colorado among them, made a fourth
+  // region: it takes the color the first map has no use for.
+  await page.goto("/share/#P__6qqqAAAAAABVVV");
+  await expect(compare.locator("figcaption")).toHaveText([
+    "Your 3 regions",
+    "Their 4 regions, in your colors",
+  ]);
+  await expect(page).toHaveTitle("The US in 4 regions | Regionally");
+  await expect(page.getByTestId("shared-agreement")).toHaveText(
+    "Merge their 4 regions into 3, and you agree on 50 of 50 states.",
+  );
+  await page.mouse.move(...(await placeOn(pictures.first(), ...COLORADO)));
+  await expect(page.getByTestId("named")).toHaveText([
+    /Colorado\s+· Orange/,
+    /Colorado\s+· Yellow/,
+  ]);
+
+  // As many regions as theirs, with 5 states moved from the first to the
+  // second.
+  await page.goto("/share/#AAAABY37ZsmL8h");
+  await expect(page.getByTestId("shared-agreement")).toHaveText(
+    "You and the person who shared this agree on 45 of 50 states.",
+  );
+});
+
+test("signing in with the shared map open brings up their own beside it", async ({
+  page,
+  context,
+}) => {
+  await seedAnswered(page);
+  await page.evaluate(() =>
+    localStorage.removeItem("regionally:local:account"),
+  );
+  await page.goto("/share/#BMAqn4D_cGabWI");
+  await expect(page.getByRole("img")).toHaveCount(1);
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "Sign in with Google" }).click();
+  await expect(page.getByRole("img")).toHaveCount(2);
+});
+
 test("someone who answered elsewhere is told why their map isn't here", async ({
   page,
 }) => {
@@ -451,14 +799,43 @@ test("someone who answered elsewhere is told why their map isn't here", async ({
     page.evaluate(() => (window as unknown as { notes: string[] }).notes);
   await seedAnswered(page);
   expect(await notesShown()).toEqual([]);
+  await page.goto("/share/#BMAqn4D_cGabWI");
+  await expect(page.getByRole("img")).toHaveCount(2);
+  expect(await notesShown()).toEqual([]);
 
   await page.evaluate((key) => localStorage.removeItem(key), OWN_ANSWER_KEY);
   await page.reload();
+  await expect(note).toHaveText(missing);
+  await expect(page.getByRole("img")).toHaveCount(1);
+  await expect(
+    page.getByRole("link", { name: "See your results" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "See your results" }).click();
   await expect(note).toHaveText(missing);
   await expect(
     page.getByRole("heading", { name: /^Best split into/ }),
   ).toBeVisible();
   await expect(page.getByTestId("compare-card")).toHaveCount(0);
+
+  // Signed out, or before answering, there is no map of theirs to miss.
+  await page.evaluate(() =>
+    localStorage.removeItem("regionally:local:account"),
+  );
+  await page.goto("/share/#BMAqn4D_cGabWI");
+  await expect(
+    page.getByRole("link", { name: "Paint your own" }),
+  ).toBeVisible();
+  expect(await notesShown()).toEqual([]);
+  await page.evaluate(() => {
+    localStorage.setItem("regionally:local:account", "local-user");
+    localStorage.setItem("regionally:local:voters", "[]");
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Paint your own" }),
+  ).toBeVisible();
+  expect(await notesShown()).toEqual([]);
 });
 
 test("a mouse drag from off the states pans the map", async ({ page }) => {

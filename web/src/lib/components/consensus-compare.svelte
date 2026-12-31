@@ -9,6 +9,7 @@
   import CompareCard from "./compare-card.svelte";
   import MapImage from "./map-image.svelte";
   import type { ResultsDrawing } from "./results-view.svelte";
+  import ShareButton from "./share-button.svelte";
 
   let {
     drawing,
@@ -124,5 +125,8 @@
         <p class="text-sm text-muted">Different: {differingNames}.</p>
       {/if}
     </div>
+  {/if}
+  {#if consensus !== undefined}
+    <ShareButton {mine} />
   {/if}
 </CompareCard>
