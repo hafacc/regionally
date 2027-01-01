@@ -42,7 +42,7 @@
     "d3-geo": "^3.1.2",
     "firebase": "^13.5.1",
     "firebase-admin": "^14.5.1",
-    "svelte": "^5.57.3",
+    "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "tailwindcss": "^4.3.3",
     "topojson-client": "^3.1.0",
